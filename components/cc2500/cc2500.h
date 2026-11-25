@@ -196,6 +196,11 @@ static const uint8_t RXBYTES_OVERFLOW = 0x80;
 static const uint8_t RXBYTES_NUM_MASK = 0x7F;
 // Largest payload that fits the 64 byte RX FIFO with the length byte and two status bytes
 static const uint8_t RX_MAX_PAYLOAD = 61;
+static const uint8_t TX_FIFO_SIZE = 64;
+// Upper bound for a transmission to finish before the next one starts
+static const uint32_t TX_TIMEOUT_US = 50000;
+// Attempts to read the chip ID in setup
+static const uint8_t CHIP_ID_ATTEMPTS = 3;
 
 // MCSM1: CCA_MODE unchanged (11), RXOFF_MODE and TXOFF_MODE to RX, so the radio keeps receiving
 static const uint8_t VAL_MCSM1 = 0x3F;
@@ -213,6 +218,7 @@ static const uint8_t MARCSTATE_IDLE = 0x01;
 static const uint8_t MARCSTATE_RX = 0x0D;
 static const uint8_t MARCSTATE_FSTXON = 0x12;
 static const uint8_t MARCSTATE_TX = 0x13;
+static const uint8_t MARCSTATE_TX_END = 0x14;
 static const uint8_t VAL_TEST2_DEFAULT = 0x88;
 static const uint8_t VAL_TEST1_DEFAULT = 0x31;
 static const uint8_t VAL_TEST0_DEFAULT = 0x0B;
@@ -251,6 +257,8 @@ class CC2500Component : public Component,
   /// the radio is idle; end_temperature_read() returns it to IDLE when return_to_idle is set.
   bool begin_temperature_read(bool &return_to_idle);
   void end_temperature_read(bool return_to_idle);
+  /// Send a packet on command.channel. The radio uses variable packet length, so command.data[0] must be
+  /// the length of the rest of the packet (command.length - 1). At most 64 bytes, including that byte.
   void send(Command command);
 
  protected:
@@ -282,9 +290,6 @@ class CC2500Component : public Component,
   bool rx_channel_conflict_{false};
   uint8_t tx_channel_{0};
 
-  uint8_t commands_sent_ = 0;
-
-  bool busy_ = false;
   // Set from the GDO2 interrupt at the end of a packet
   volatile bool interrupt_received_{false};
   // The next end-of-packet interrupt is for our own transmission
@@ -302,6 +307,7 @@ class CC2500Client {
       : packet_length(packet_length), device_address_(device_address), channel_(channel) {}
 
   void set_parent(CC2500Component *parent);
+  /// Send a packet on this client's channel, see CC2500Component::send() for the packet format
   void send(uint8_t *data, uint8_t length);
   virtual bool receive(uint8_t *data, uint8_t length, float rssi, uint8_t lqi) { return this->receive(data, length); }
   virtual bool receive(uint8_t *data, uint8_t length) { return false; }

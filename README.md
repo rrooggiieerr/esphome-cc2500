@@ -60,6 +60,18 @@ C3 mini. Contact me if you’d like to purchase one!
   data.
 - __output_power__ (Optional): The transmission power for outgoing signals.
 
+### Using the CC2500 from another component
+
+Components that use the CC2500, like LivingColors, register as a client by extending
+`CC2500Device<ADDRESS, CHANNEL, PACKET_LENGTH>`:
+
+- The CC2500 receives on the channel of the first registered client, or channel 0 without clients.
+  After sending on another channel it returns to that channel.
+- Received packets are passed to every client one at a time, including the length byte and the two
+  status bytes (RSSI and LQI/CRC). Packets with an invalid CRC are dropped.
+- Packets are sent with variable packet length: the first byte must be the length of the rest of the
+  packet. A packet is at most 64 bytes, and received payloads at most 61 bytes.
+
 ### ESPHome example configuration
 
 To set up this CC2500 component, first define a top-level SPI component specifying which pins to use.

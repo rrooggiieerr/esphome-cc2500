@@ -8,16 +8,15 @@ namespace cc2500 {
 
 static const char *const TAG = "cc2500";
 
-// Function to convert raw array to hex char array for logging
-bool to_hex(char *dest, const uint8_t *values, size_t val_len) {
-  *dest = '\0'; /* in case val_len==0 */
-  while (val_len--) {
-    /* sprintf directly to where dest points */
-    sprintf(dest, "%02X", *values);
-    dest += 2;
-    ++values;
+// Convert raw bytes to a hex string for logging, truncated to fit dest
+static void to_hex(char *dest, size_t dest_size, const uint8_t *values, size_t val_len) {
+  static const char HEX_CHARS[] = "0123456789ABCDEF";
+  size_t i = 0;
+  for (; i < val_len && (i + 1) * 2 < dest_size; i++) {
+    dest[i * 2] = HEX_CHARS[values[i] >> 4];
+    dest[i * 2 + 1] = HEX_CHARS[values[i] & 0x0F];
   }
-  return true;
+  dest[i * 2] = '\0';
 }
 
 void CC2500Component::setup() {
@@ -29,9 +28,17 @@ void CC2500Component::setup() {
   this->reset_();
   this->reset_();
 
-  // Check the chip answers over SPI before configuring it
-  this->partnum_ = this->read_status_(REG_PARTNUM);
-  this->version_ = this->read_status_(REG_VERSION);
+  // Check the chip answers over SPI before configuring it, retry with a reset as the first SPI
+  // accesses after a reset of the ESP sometimes fail
+  for (uint8_t attempt = 1;; attempt++) {
+    this->partnum_ = this->read_status_(REG_PARTNUM);
+    this->version_ = this->read_status_(REG_VERSION);
+    if (this->partnum_ == VAL_PARTNUM || attempt >= CHIP_ID_ATTEMPTS)
+      break;
+    ESP_LOGD(TAG, "No CC2500 answer (PARTNUM=0x%02X), retrying", this->partnum_);
+    delay(10);
+    this->reset_();
+  }
   if (this->partnum_ != VAL_PARTNUM) {
     ESP_LOGE(TAG, "No CC2500 found: PARTNUM=0x%02X VERSION=0x%02X, expected PARTNUM=0x%02X", this->partnum_,
              this->version_, VAL_PARTNUM);
@@ -52,11 +59,15 @@ void CC2500Component::setup() {
   }
 
   // Packet Length
-  ESP_LOGCONFIG(TAG, "Max packet length: %i", this->max_packet_length_);
-  if (this->max_packet_length_ == 0)
-    this->write_reg_(REG_PKTLEN, VAL_PKTLEN_DEFAULT);  // 0xFF
-  else
-    this->write_reg_(REG_PKTLEN, this->max_packet_length_);
+  // Packets longer than RX_MAX_PAYLOAD don't fit the RX FIFO and are discarded by the radio
+  uint8_t packet_length = this->max_packet_length_;
+  if (packet_length == 0 || packet_length > RX_MAX_PAYLOAD) {
+    if (packet_length > RX_MAX_PAYLOAD)
+      ESP_LOGW(TAG, "Packet length %u is longer than the supported %u", packet_length, RX_MAX_PAYLOAD);
+    packet_length = RX_MAX_PAYLOAD;
+  }
+  ESP_LOGCONFIG(TAG, "Max packet length: %u", packet_length);
+  this->write_reg_(REG_PKTLEN, packet_length);
 
   //    // GDO2 Output Pin Configuration
   //    // this->write_reg_(REG_IOCFG2, VAL_IOCFG2_DEFAULT);
@@ -352,7 +363,7 @@ void CC2500Component::handle_packet_(uint8_t *packet, uint8_t length) {
 
   if (!success) {
     char s[(RX_MAX_PAYLOAD + 3) * 2 + 1];
-    to_hex(s, packet, length);
+    to_hex(s, sizeof(s), packet, length);
     ESP_LOGD(TAG, "Unknown message format");
     ESP_LOGD(TAG, "  length: %d", length);
     ESP_LOGD(TAG, "  data: 0x%s", s);
@@ -419,19 +430,32 @@ void CC2500Component::send_strobe_(uint8_t strobe) {
 }
 
 void CC2500Component::send(Command command) {
-  while (this->busy_) {
-    ESP_LOGV(TAG, "busy");
-    esphome::delayMicroseconds(1);
+  // Variable packet length: the first byte is the length of the rest of the packet
+  if (command.length < 2 || command.length > TX_FIFO_SIZE || command.data[0] != command.length - 1) {
+    ESP_LOGE(TAG, "Invalid packet: %u bytes, length byte %u", command.length, command.length > 0 ? command.data[0] : 0);
+    return;
   }
 
-  this->busy_ = true;
+  // Let a previous transmission finish, SIDLE below would abort it
+  if (this->transmitting_) {
+    uint32_t start = micros();
+    uint8_t state;
+    do {
+      state = this->read_status_(REG_MARCSTATE) & MARCSTATE_MASK;
+      if (state != MARCSTATE_TX && state != MARCSTATE_TX_END)
+        break;
+      delayMicroseconds(100);
+    } while (micros() - start < TX_TIMEOUT_US);
+    if (state == MARCSTATE_TX || state == MARCSTATE_TX_END)
+      ESP_LOGW(TAG, "Previous transmission did not finish");
+  }
 
   ESP_LOGV(TAG, "send");
   ESP_LOGV(TAG, "  channel: %d", command.channel);
   //	ESP_LOGV(TAG, "  modulation: 0x%X", (uint8_t) command.modulation);
   //	ESP_LOGV(TAG, "  manchester encoding: %s", command.manchester_encoding ? "enabled" : "disabled");
-  char s[command.length * 2 + 1];
-  to_hex(s, command.data, command.length);
+  char s[TX_FIFO_SIZE * 2 + 1];
+  to_hex(s, sizeof(s), command.data, command.length);
   ESP_LOGV(TAG, "  data: 0x%s", s);
   ESP_LOGV(TAG, "  length: %d", command.length);
 
@@ -451,9 +475,6 @@ void CC2500Component::send(Command command) {
   //	this->send_strobe_(CC2500_SFRX);
   this->transmitting_ = true;
   this->send_strobe_(CC2500_STX);
-
-  this->commands_sent_++;
-  this->busy_ = false;
 }
 
 void CC2500Client::set_parent(CC2500Component *parent) {
