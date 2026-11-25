@@ -379,8 +379,8 @@ void CC2500Component::handle_packet_(uint8_t *packet, uint8_t length) {
 
 void CC2500Component::add_device(CC2500Client *device) {
   this->devices_.push_back(device);
-  if (device->packet_length > this->max_packet_length_)
-    this->max_packet_length_ = device->packet_length;
+  if (device->get_packet_length() > this->max_packet_length_)
+    this->max_packet_length_ = device->get_packet_length();
   if (!this->rx_channel_set_) {
     this->rx_channel_ = device->get_channel();
     this->rx_channel_set_ = true;

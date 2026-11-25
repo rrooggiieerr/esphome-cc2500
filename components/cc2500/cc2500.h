@@ -312,27 +312,33 @@ class CC2500Component : public Component,
 class CC2500Client {
  public:
   CC2500Client(uint8_t device_address, uint8_t channel, uint8_t packet_length)
-      : packet_length(packet_length), device_address_(device_address), channel_(channel) {}
+      : device_address_(device_address), channel_(channel), packet_length_(packet_length) {}
+  virtual ~CC2500Client() = default;
 
   void set_parent(CC2500Component *parent);
   /// Send a packet on this client's channel, see CC2500Component::send() for the packet format
   void send(const uint8_t *data, uint8_t length);
+  /// Called for every received packet with a valid CRC. data holds the length byte, the payload and the
+  /// two status bytes (RSSI and LQI/CRC). Return true when the packet was handled by this client.
   virtual bool receive(uint8_t *data, uint8_t length, float rssi, uint8_t lqi) { return this->receive(data, length); }
   virtual bool receive(uint8_t *data, uint8_t length) { return false; }
-  uint8_t packet_length;
   uint8_t get_channel() const { return this->channel_; }
+  uint8_t get_packet_length() const { return this->packet_length_; }
 
  protected:
   CC2500Component *parent_{nullptr};
   uint8_t device_address_;
   uint8_t channel_;
+  uint8_t packet_length_;
 };
 
 /**
  * The CC2500Device is what components using the CC2500 will create.
  *
- * @tparam DEVICE_ADDRESS
- * @tparam CHANNEL
+ * @tparam DEVICE_ADDRESS Device address, passed in Command::device_address but not used by the CC2500
+ *                        component (address filtering is off); put addresses in the packet payload
+ * @tparam CHANNEL Channel to send on; the CC2500 receives on the channel of the first registered client
+ * @tparam PACKET_LENGTH Largest payload this client receives, excluding the length byte; used for PKTLEN
  */
 template<uint8_t DEVICE_ADDRESS, uint8_t CHANNEL, uint8_t PACKET_LENGTH> class CC2500Device : public CC2500Client {
  public:
