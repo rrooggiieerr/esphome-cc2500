@@ -15,9 +15,9 @@ transmit and receive data using a compatible CC2500 transceiver. Other component
 the CC2500 can build upon it.
 
 This component itself doesn't let you send data nor interpret the received data, you need a
-separate component that implements the required data format for your hardware. When debug or
-verbose logging is enabled, it logs all incoming traffic on the default channel with default
-settings.
+separate component that implements the required data format for your hardware. It receives on
+the channel of that component, or on channel 0 when none is configured. With debug logging
+enabled, it logs received packets that no component handled.
 
 The CC2500’s built-in temperature sensor can be read on ESP8266 and ESP32 boards when GDO0 is
 connected to an analog input pin. See [Temperature sensor](#temperature-sensor) below.
@@ -39,16 +39,16 @@ C3 mini. Contact me if you’d like to purchase one!
 
 <img src="Wemos CC2500 Shield A.jpg" width="33%"/>
 
-|     CC2500       | NodeMcu V3 |Wemos D1 mini<br/>Shield V1|Wemos D1 mini<br/>Shield V2|Wemos C3 mini<br/>Shield V1|Wemos C3 mini<br/>Shield V2|
-|:----------------:|:----------:|:-------------:|:-------------:|:-------------:|:-------------:|
-|       GND        |     G      |      GND      |      GND      |      GND      |      GND      |
-|       VDD        |     3V     |      3V3      |      3V3      |      3V3      |      3V3      |
-|       SI         | D7/GPIO13  |     GPIO13    |     GPIO13    |     GPIO4     |     GPIO4     |
-|      SCLK        | D5/GPIO14  |     GPIO14    |     GPIO14    |     GPIO2     |     GPIO2     |
-|       SO         | D6/GPIO12  |     GPIO12    |     GPIO12    |     GPIO3     |     GPIO3     |
-| GDO2 (interrupt) | D1/GPIO5   |     GPIO5     |     GPIO15    |     GPIO10    |     GPIO5     |
-|GDO0 (temperature)|     A0     |       NC      |       A0      |       NC      |     GPIO0     |
-|       CSn        | D8/GPIO15  |     GPIO15    |     GPIO16    |     GPIO5     |     GPIO1     |
+| CC2500 | NodeMcu V3 | Wemos D1 mini<br/>Shield V1 | Wemos D1 mini<br/>Shield V2 | Wemos C3 mini V1<br/>Shield V1 | Wemos C3 mini V1<br/>Shield V2 | Wemos C3 mini V2<br/>Shield V1 | Wemos C3 mini V2<br/>Shield V2 |
+|:---:|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| GND | G | GND | GND | GND | GND | GND | GND |
+| VDD | 3V | 3V3 | 3V3 | 3V3 | 3V3 | 3V3 | 3V3 |
+| SI | D7/GPIO13 | GPIO13 | GPIO13 | GPIO4 | GPIO4 | GPIO4 | GPIO4 |
+| SCLK | D5/GPIO14 | GPIO14 | GPIO14 | GPIO2 | GPIO2 | GPIO1 | GPIO1 |
+| SO | D6/GPIO12 | GPIO12 | GPIO12 | GPIO3 | GPIO3 | GPIO0 | GPIO0 |
+| GDO2 (interrupt) | D1/GPIO5 | GPIO5 | GPIO15 | GPIO10 | GPIO5 | GPIO10 | GPIO5 |
+| GDO0 (temperature) | A0 | NC | A0 | NC | GPIO0 | NC | GPIO3 |
+| CSn | D8/GPIO15 | GPIO15 | GPIO16 | GPIO5 | GPIO1 | GPIO5 | GPIO2 |
 
 ## Configuration variables
 
@@ -71,6 +71,8 @@ Components that use the CC2500, like LivingColors, register as a client by exten
   status bytes (RSSI and LQI/CRC). Packets with an invalid CRC are dropped.
 - Packets are sent with variable packet length: the first byte must be the length of the rest of the
   packet. A packet is at most 64 bytes, and received payloads at most 61 bytes.
+- Receiving needs `gdo2_pin`: the CC2500 signals the end of a packet on GDO2.
+- Sending interrupts a packet that is being received, and doesn't wait for the channel to be clear.
 
 ### ESPHome example configuration
 
