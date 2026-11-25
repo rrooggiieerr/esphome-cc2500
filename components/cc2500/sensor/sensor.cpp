@@ -6,11 +6,10 @@ namespace cc2500 {
 
 static const char *const TAG = "cc2500.sensor";
 
-// Converts the adc reading to volts at the GDO0 pin. The ESP8266 adc returns a fraction of its
-// 1 V range, and the D1 mini has a 220k/100k divider in front of it, so 1.0 means 3.2 V at the pin.
-// The ESP32 adc already returns calibrated volts at the pin.
+// Converts the adc reading to volts at GDO0: the ESP8266 adc returns a fraction of full scale,
+// the ESP32 adc returns calibrated volts
 #ifdef USE_ESP8266
-static constexpr float VOLTAGE_MULTIPLIER = (220.0f + 100.0f) / 100.0f;
+static constexpr float VOLTAGE_MULTIPLIER = 3.0f;
 #else
 static constexpr float VOLTAGE_MULTIPLIER = 1.0f;
 #endif
@@ -34,18 +33,19 @@ void CC2500TemperatureSensor::dump_config() {
 }
 
 void CC2500TemperatureSensor::update() {
-  if (this->voltage_sampler_ == nullptr)
+  // No reading without a sampler, or when the CC2500 did not answer during setup
+  if (this->voltage_sampler_ == nullptr || this->parent_->is_failed())
     return;
 
-  bool restore_ptest;
-  if (!this->parent_->begin_temperature_read(restore_ptest))
-    return;  // Radio is calibrating or settling, try again next update
+  bool return_to_idle;
+  if (!this->parent_->begin_temperature_read(return_to_idle))
+    return;  // Radio is busy or the synthesizer did not start, try again next update
   float value_v = this->voltage_sampler_->sample() * VOLTAGE_MULTIPLIER;
-  this->parent_->end_temperature_read(restore_ptest);
+  this->parent_->end_temperature_read(return_to_idle);
 
-  ESP_LOGV(TAG, "'%s': Got voltage=%.4fV", this->get_name().c_str(), value_v);
+  ESP_LOGV(TAG, "'%s': Got voltage=%.4fV", LOG_STR_ARG(this->get_log_name()), value_v);
   float temperature = (value_v - SENSOR_VOLTAGE_AT_0C) / SENSOR_COEFFICIENT;
-  ESP_LOGV(TAG, "'%s': Got temperature=%.4f°C", this->get_name().c_str(), temperature);
+  ESP_LOGV(TAG, "'%s': Got temperature=%.4f°C", LOG_STR_ARG(this->get_log_name()), temperature);
   this->publish_state(temperature);
 }
 

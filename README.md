@@ -176,10 +176,9 @@ sensor:
       update_interval: 60s
 ```
 
-On ESP8266 the reading assumes the 220k/100k voltage divider on the A0 pin of the Wemos D1 mini.
-
-The datasheet specifies ±2 °C only after a one-point calibration at room temperature. To calibrate,
-compare the reading with a reference thermometer and correct the difference with an `offset` filter:
+Uncalibrated, boards read a few degrees above room temperature. The datasheet specifies ±2 °C only
+after a one-point calibration, so for accurate readings compare with a thermometer next to the board
+and correct the difference with an `offset` filter:
 
 ```
 sensor:
@@ -187,7 +186,7 @@ sensor:
     temperature:
       name: "Temperature"
       filters:
-        - offset: -1.5
+        - offset: -2.5
 ```
 
 ## Documentation:

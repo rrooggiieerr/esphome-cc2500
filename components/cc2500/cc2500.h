@@ -8,8 +8,7 @@
 
 namespace esphome {
 
-// Forward declaration: only a pointer is stored here, so the voltage_sampler header is only
-// needed where sample() is called (the temperature sensor), and only loaded with gdo0_pin
+// Only a pointer is stored here
 namespace voltage_sampler {
 class VoltageSampler;
 }  // namespace voltage_sampler
@@ -83,6 +82,8 @@ static const uint8_t REG_TEST0 = 0x2E;     // Various test settings
 // Status Registers
 static const uint8_t REG_PARTNUM = 0x30;         // CC2500 part number
 static const uint8_t REG_VERSION = 0x31;         // Current version number
+static const uint8_t VAL_PARTNUM = 0x80;         // Expected PARTNUM (datasheet PARTNUM register)
+static const uint8_t VAL_VERSION = 0x03;         // Expected VERSION (datasheet VERSION register)
 static const uint8_t REG_FREQEST = 0x32;         // Frequency offset estimate
 static const uint8_t REG_LQI = 0x33;             // Demodulator estimate for Link Quality
 static const uint8_t REG_RSSI = 0x34;            // Received signal strength indication
@@ -183,12 +184,16 @@ static const uint8_t VAL_RCCTRL1_DEFAULT = 0x41;
 static const uint8_t VAL_RCCTRL0_DEFAULT = 0x00;
 static const uint8_t VAL_FSTEST_DEFAULT = 0x59;
 static const uint8_t VAL_PTEST_DEFAULT = 0x7F;
-// Makes the temperature sensor available in IDLE; restore the default before leaving IDLE
-// (datasheet 11.2 and PTEST register description)
-static const uint8_t VAL_PTEST_TEMPERATURE_IDLE = 0xBF;
+// Upper bound for starting the synthesizer (calibration and settling) for a temperature read
+static const uint32_t FSTXON_TIMEOUT_US = 2000;
 
 // Header bits for register access (datasheet 10.2): status registers need read + burst
 static const uint8_t READ_BURST = 0xC0;
+
+// Chip status byte (datasheet 10.1): bit 7 is CHIP_RDYn, low once power and crystal are stable
+static const uint8_t STATUS_CHIP_RDYN = 0x80;
+// Upper bound for the chip to become ready after reset or wake-up
+static const uint32_t CHIP_READY_TIMEOUT_US = 10000;
 
 // MARCSTATE.MARC_STATE values (datasheet MARCSTATE register description)
 static const uint8_t MARCSTATE_MASK = 0x1F;
@@ -230,10 +235,10 @@ class CC2500Component : public Component,
   void add_device(CC2500Client *device);
 
   /// Prepare the radio for reading the temperature voltage on GDO0. Returns false when the radio is in a
-  /// transient state in which the sensor output is not valid. When restore_ptest is set on return,
-  /// end_temperature_read() must be called after sampling.
-  bool begin_temperature_read(bool &restore_ptest);
-  void end_temperature_read(bool restore_ptest);
+  /// transient state in which the sensor output is not valid. Starts the synthesizer (FSTXON) when
+  /// the radio is idle; end_temperature_read() returns it to IDLE when return_to_idle is set.
+  bool begin_temperature_read(bool &return_to_idle);
+  void end_temperature_read(bool return_to_idle);
   void send(Command command);
 
  protected:
@@ -243,9 +248,12 @@ class CC2500Component : public Component,
   void write_reg_(uint8_t address, uint8_t *data, uint8_t length);
   void send_strobe_(uint8_t strobe);
   uint8_t read_status_(uint8_t address);
+  bool wait_chip_ready_();
   static void IRAM_ATTR receive_interrupt_(CC2500Component *cc2500);
 
   bool temperature_sensor_enabled_{false};
+  uint8_t partnum_{0};
+  uint8_t version_{0};
   voltage_sampler::VoltageSampler *temperature_sampler_{nullptr};
   InternalGPIOPin *gdo2_pin_{nullptr};
   // 0xBB -2dB

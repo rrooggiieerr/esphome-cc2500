@@ -53,21 +53,17 @@ def _build_internal_adc(config):
     """Validate the hidden adc sensor that reads the GDO0 temperature voltage."""
     from esphome.components.adc import sensor as adc_sensor
 
-    adc_id = f"{config[CONF_ID].id}_gdo0_adc"
+    # No CONF_ID, the adc schema generates one
     adc_config = {
-        CONF_ID: adc_id,
-        # The adc schema validates and claims the pin, so gdo0_pin is only claimed once
         CONF_PIN: config[CONF_GDO0_PIN],
-        CONF_NAME: f"{adc_id} voltage",
+        CONF_NAME: "CC2500 GDO0 voltage",
         CONF_INTERNAL: True,
         CONF_RAW: False,
         CONF_UPDATE_INTERVAL: "never",
-        # Average a few conversions per reading; the ESP8266 adc in particular is noisy
         adc_sensor.CONF_SAMPLES: 4,
     }
     if CORE.is_esp32:
-        # GDO0 stays below about 0.96 V (85 C, datasheet Table 10). 2.5 dB covers that on the
-        # ESP32 (up to 1.25 V) and the ESP32-C3 (up to 1.05 V), where 0 dB could clip on the C3
+        # GDO0 stays below about 0.96 V, 0 dB could clip on the ESP32-C3
         adc_config[CONF_ATTENUATION] = "2.5db"
     return adc_sensor.CONFIG_SCHEMA(adc_config)
 
@@ -82,7 +78,7 @@ _BASE_SCHEMA = (
     cv.Schema(
         {
             cv.GenerateID(): cv.declare_id(CC2500Component),
-            # Not validated as a pin here: the internal adc sensor claims it
+            # Validated by the internal adc sensor
             cv.Optional(CONF_GDO0_PIN): cv.valid,
             cv.Optional(CONF_GDO2_PIN): validate_gdo2_pin,
             cv.Optional(CONF_OUTPUT_POWER, default=255): cv.uint8_t,

@@ -31,6 +31,18 @@ void CC2500Component::setup() {
   this->reset_();
   this->reset_();
 
+  // Check the chip answers over SPI before configuring it
+  this->partnum_ = this->read_status_(REG_PARTNUM);
+  this->version_ = this->read_status_(REG_VERSION);
+  if (this->partnum_ != VAL_PARTNUM) {
+    ESP_LOGE(TAG, "No CC2500 found: PARTNUM=0x%02X VERSION=0x%02X, expected PARTNUM=0x%02X", this->partnum_,
+             this->version_, VAL_PARTNUM);
+    this->mark_failed();
+    return;
+  }
+  if (this->version_ != VAL_VERSION)
+    ESP_LOGW(TAG, "Unexpected CC2500 VERSION=0x%02X, expected 0x%02X", this->version_, VAL_VERSION);
+
   if (this->gdo2_pin_ != nullptr) {
     this->gdo2_pin_->setup();
     this->gdo2_pin_->attach_interrupt(CC2500Component::receive_interrupt_, this, gpio::INTERRUPT_RISING_EDGE);
@@ -141,8 +153,7 @@ void CC2500Component::setup() {
   // this->write_reg_(REG_FSTEST, VAL_FSTEST_DEFAULT); // 0x59, Reset. For test only. Do not write to this register.
 
   if (this->temperature_sensor_enabled_) {
-    // Enable analog temperature sensor on GDO0. PTEST stays at its default here and is only
-    // changed around a read in IDLE, see begin_temperature_read()
+    // Enable analog temperature sensor on GDO0
     this->write_reg_(REG_IOCFG0, VAL_IOCFG0_TEMPERATURE);
     this->write_reg_(REG_PTEST, VAL_PTEST_DEFAULT);
   }
@@ -155,13 +166,7 @@ void CC2500Component::setup() {
   // Output Power Programming
   this->write_reg_(REG_PATABLE, this->output_power_.value_or(0xFF));
 
-  // SIDLE
-  this->send_strobe_(CC2500_SIDLE);
-
-  // SPWD - enter power down mode when CSn goes high
-  this->send_strobe_(CC2500_SPWD);
-
-  // SIDLE
+  // Stay in IDLE, waking up from SLEEP (SPWD) isn't handled
   this->send_strobe_(CC2500_SIDLE);
 }
 
@@ -173,6 +178,7 @@ void IRAM_ATTR CC2500Component::receive_interrupt_(CC2500Component *cc2500) {
 void CC2500Component::dump_config() {
   ESP_LOGCONFIG(TAG, "CC2500 component:");
   LOG_PIN("  CS PIN: ", this->cs_);
+  ESP_LOGCONFIG(TAG, "  PARTNUM: 0x%02X, VERSION: 0x%02X", this->partnum_, this->version_);
   if (this->output_power_.has_value())
     ESP_LOGCONFIG(TAG, "  Output power: %d", this->output_power_.value());
   ESP_LOGCONFIG(TAG, "  Temperature sensor: %s", this->temperature_sensor_enabled_ ? "enabled" : "disabled");
@@ -191,20 +197,36 @@ uint8_t CC2500Component::read_status_(uint8_t address) {
   return value;
 }
 
-bool CC2500Component::begin_temperature_read(bool &restore_ptest) {
-  restore_ptest = false;
+bool CC2500Component::begin_temperature_read(bool &return_to_idle) {
+  return_to_idle = false;
   uint8_t state = this->read_status_(REG_MARCSTATE) & MARCSTATE_MASK;
   switch (state) {
-    case MARCSTATE_IDLE:
-      // In IDLE the sensor output is only available with PTEST = 0xBF. Nothing leaves IDLE
-      // until end_temperature_read() restores the default, as strobes only run from loop()
-      this->write_reg_(REG_PTEST, VAL_PTEST_TEMPERATURE_IDLE);
-      restore_ptest = true;
+    case MARCSTATE_IDLE: {
+      // With the default PTEST the sensor output is only valid while the frequency synthesizer runs
+      // (datasheet 11.2), so start it without transmitting. MCSM0 calibrates on IDLE -> FSTXON.
+      this->send_strobe_(CC2500_SFSTXON);
+      uint32_t start = micros();
+      do {
+        state = this->read_status_(REG_MARCSTATE) & MARCSTATE_MASK;
+        if (state == MARCSTATE_FSTXON)
+          break;
+        delayMicroseconds(50);
+      } while (micros() - start < FSTXON_TIMEOUT_US);
+      if (state != MARCSTATE_FSTXON) {
+        ESP_LOGW(TAG, "Synthesizer did not start for the temperature read (state 0x%02X)", state);
+        this->send_strobe_(CC2500_SIDLE);
+        return false;
+      }
+      return_to_idle = true;
+      return true;
+    }
+    case MARCSTATE_FSTXON:
+      // Return to IDLE after reading
+      return_to_idle = true;
       return true;
     case MARCSTATE_RX:
-    case MARCSTATE_FSTXON:
     case MARCSTATE_TX:
-      // The frequency synthesizer is running, so the default PTEST works
+      // The frequency synthesizer is already running
       return true;
     default:
       ESP_LOGV(TAG, "Radio in transient state 0x%02X, skipping temperature read", state);
@@ -212,9 +234,9 @@ bool CC2500Component::begin_temperature_read(bool &restore_ptest) {
   }
 }
 
-void CC2500Component::end_temperature_read(bool restore_ptest) {
-  if (restore_ptest)
-    this->write_reg_(REG_PTEST, VAL_PTEST_DEFAULT);
+void CC2500Component::end_temperature_read(bool return_to_idle) {
+  if (return_to_idle)
+    this->send_strobe_(CC2500_SIDLE);
 }
 
 void CC2500Component::loop() {
@@ -290,12 +312,28 @@ void CC2500Component::add_device(CC2500Client *device) {
 }
 
 void CC2500Component::reset_() {
+  // Datasheet 19.1.2
+  if (!this->wait_chip_ready_())
+    ESP_LOGW(TAG, "CC2500 not ready before reset");
+  this->send_strobe_(CC2500_SRES);
+  if (!this->wait_chip_ready_())
+    ESP_LOGW(TAG, "CC2500 not ready after reset");
+}
+
+bool CC2500Component::wait_chip_ready_() {
+  // Poll CHIP_RDYn in the status byte with SNOP strobes
+  uint32_t start = micros();
+  bool ready = false;
   this->enable();
-  esphome::delayMicroseconds(2);
-  this->write_byte(CC2500_SRES);
-  // ToDo Wait for chip ready instead of delay
-  esphome::delayMicroseconds(45);
+  do {
+    if ((this->transfer_byte(CC2500_SNOP) & STATUS_CHIP_RDYN) == 0) {
+      ready = true;
+      break;
+    }
+    delayMicroseconds(10);
+  } while (micros() - start < CHIP_READY_TIMEOUT_US);
   this->disable();
+  return ready;
 }
 
 uint8_t CC2500Component::write_reg_(uint8_t address, uint8_t value) {
