@@ -274,11 +274,12 @@ void CC2500Component::loop() {
         this->write_reg_(REG_CHANNR, this->rx_channel_);
         this->tx_channel_ = this->rx_channel_;
         this->flush_rx_();
+        return;
       }
-      return;
+      // A packet may have arrived after the transmission, before this interrupt was handled
     }
 
-    // The packet is complete; MCSM1 keeps the radio in RX
+    // MCSM1 keeps the radio in RX
     this->receive_();
   }
 }
