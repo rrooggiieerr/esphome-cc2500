@@ -8,8 +8,6 @@ namespace cc2500 {
 
 static const char *const TAG = "cc2500";
 
-bool interrupt_received_ = false;
-
 // Function to convert raw array to hex char array for logging
 bool to_hex(char *dest, const uint8_t *values, size_t val_len) {
   *dest = '\0'; /* in case val_len==0 */
@@ -45,12 +43,12 @@ void CC2500Component::setup() {
 
   if (this->gdo2_pin_ != nullptr) {
     this->gdo2_pin_->setup();
-    this->gdo2_pin_->attach_interrupt(CC2500Component::receive_interrupt_, this, gpio::INTERRUPT_RISING_EDGE);
+    // GDO2 de-asserts at the end of the packet, so interrupt on the falling edge
+    this->gdo2_pin_->attach_interrupt(CC2500Component::receive_interrupt_, this, gpio::INTERRUPT_FALLING_EDGE);
 
     // Output Pin Configuration
     // this->write_reg_(REG_IOCFG2, VAL_IOCFG2_DEFAULT);
-    // Interrupt when a complete packet has been received
-    this->write_reg_(REG_IOCFG2, 0x06);
+    this->write_reg_(REG_IOCFG2, VAL_IOCFG2_SYNC);
   }
 
   // Packet Length
@@ -104,6 +102,7 @@ void CC2500Component::setup() {
 
   // this->write_reg_(REG_MCSM2, 0x07); // 0x07
   // this->write_reg_(REG_MCSM1, 0x30); // 0x30
+  this->write_reg_(REG_MCSM1, VAL_MCSM1);
 
   // Main Radio Control State Machine
   // this->write_reg_(REG_MCSM0, VAL_MCSM0_DEFAULT);
@@ -166,19 +165,31 @@ void CC2500Component::setup() {
   // Output Power Programming
   this->write_reg_(REG_PATABLE, this->output_power_.value_or(0xFF));
 
-  // Stay in IDLE, waking up from SLEEP (SPWD) isn't handled
+  if (this->rx_channel_conflict_)
+    ESP_LOGW(TAG, "Clients use different channels, receiving on channel %u only", this->rx_channel_);
+
+  // Start receiving. Don't power down (SPWD), waking up from SLEEP isn't handled
   this->send_strobe_(CC2500_SIDLE);
+  this->write_reg_(REG_CHANNR, this->rx_channel_);
+  this->tx_channel_ = this->rx_channel_;
+  this->send_strobe_(CC2500_SFRX);
+  this->send_strobe_(CC2500_SRX);
 }
 
 void IRAM_ATTR CC2500Component::receive_interrupt_(CC2500Component *cc2500) {
   // This is an interrupt handler - we can't call any virtual method from this method
-  interrupt_received_ = true;
+  cc2500->interrupt_received_ = true;
 }
 
 void CC2500Component::dump_config() {
   ESP_LOGCONFIG(TAG, "CC2500 component:");
   LOG_PIN("  CS PIN: ", this->cs_);
   ESP_LOGCONFIG(TAG, "  PARTNUM: 0x%02X, VERSION: 0x%02X", this->partnum_, this->version_);
+  if (!this->is_failed()) {
+    ESP_LOGCONFIG(TAG, "  Radio state: 0x%02X, channel: %u, GDO2 interrupt: %s",
+                  this->read_status_(REG_MARCSTATE) & MARCSTATE_MASK, this->write_reg_(REG_CHANNR | READ_SINGLE, 0x00),
+                  this->gdo2_pin_ != nullptr ? "yes" : "no");
+  }
   if (this->output_power_.has_value())
     ESP_LOGCONFIG(TAG, "  Output power: %d", this->output_power_.value());
   ESP_LOGCONFIG(TAG, "  Temperature sensor: %s", this->temperature_sensor_enabled_ ? "enabled" : "disabled");
@@ -240,68 +251,111 @@ void CC2500Component::end_temperature_read(bool return_to_idle) {
 }
 
 void CC2500Component::loop() {
-  if (interrupt_received_) {
-    interrupt_received_ = false;
+  if (this->interrupt_received_) {
+    this->interrupt_received_ = false;
     ESP_LOGV(TAG, "Interrupt");
 
-    // SIDLE
-    this->send_strobe_(CC2500_SIDLE);
+    if (this->transmitting_) {
+      // End of our own transmission; MCSM1 returns the radio to RX, on the transmit channel
+      this->transmitting_ = false;
+      if (this->tx_channel_ != this->rx_channel_) {
+        this->send_strobe_(CC2500_SIDLE);
+        this->write_reg_(REG_CHANNR, this->rx_channel_);
+        this->tx_channel_ = this->rx_channel_;
+        this->flush_rx_();
+      }
+      return;
+    }
 
-    // Enable receive
-    this->send_strobe_(CC2500_SRX);
-    this->write_reg_(REG_IOCFG1, 0x01);
-
+    // The packet is complete; MCSM1 keeps the radio in RX
     this->receive_();
   }
 }
 
+void CC2500Component::flush_rx_() {
+  // Flushing is only allowed in IDLE or RXFIFO_OVERFLOW
+  this->send_strobe_(CC2500_SIDLE);
+  this->send_strobe_(CC2500_SFRX);
+  this->send_strobe_(CC2500_SRX);
+  this->rx_length_ = 0;
+}
+
 void CC2500Component::receive_() {
-  uint8_t fifo_length = this->write_reg_(0xFB, 0x00);
+  // Packets that arrive while loop() is busy queue up in the RX FIFO, so read all complete packets.
+  // A packet is: length byte, payload, RSSI and LQI/CRC status bytes.
+  for (;;) {
+    uint8_t rxbytes = this->read_status_(REG_RXBYTES);
+    if (rxbytes & RXBYTES_OVERFLOW) {
+      ESP_LOGW(TAG, "RX FIFO overflow, flushing");
+      this->flush_rx_();
+      return;
+    }
+    uint8_t available = rxbytes & RXBYTES_NUM_MASK;
 
-  if (fifo_length == 0) {
-    ESP_LOGW(TAG, "Empty FIFO");
-  } else {
-    std::vector<uint8_t> packet;
-    ESP_LOGD(TAG, "  FIFO length: %d", fifo_length);
-    for (int i = 0; i < fifo_length; i++) {
-      uint8_t b = this->write_reg_(0xBF, 0x00);
-      packet.push_back(b);
+    if (this->rx_length_ == 0) {
+      // Don't read the length byte while it's the only byte: the packet is still arriving
+      if (available < 2)
+        return;
+      uint8_t length = this->write_reg_(REG_FIFO | READ_SINGLE, 0x00);
+      if (length == 0 || length > RX_MAX_PAYLOAD) {
+        ESP_LOGW(TAG, "Invalid packet length %u, flushing", length);
+        this->flush_rx_();
+        return;
+      }
+      this->rx_length_ = length;
+      available--;
     }
 
-    char s[fifo_length * 2 + 1];
-    to_hex(s, &packet[0], fifo_length);
-    // ESP_LOGV(TAG, "  data: 0x%s", s);
+    // Payload and the two status bytes; wait for the rest if the packet is still arriving
+    uint8_t remaining = this->rx_length_ + 2;
+    if (available < remaining)
+      return;
 
-    // See 15.4 of the datasheet
-    bool checksum_valid = (bool) (packet[fifo_length - 1] & 0b10000000);
-    if (!checksum_valid) {
-      ESP_LOGW(TAG, "Invalid CRC checksum");
-    } else {
-      // See 17.3 of the datasheet
-      uint8_t RSSI_offset = 72;
-      float rssi = uint8_t(packet[fifo_length - 2]);
-      if (rssi >= 128)
-        rssi = ((rssi - 256) / 2) - RSSI_offset;
-      else
-        rssi = (rssi / 2) - RSSI_offset;
+    uint8_t packet[RX_MAX_PAYLOAD + 3];
+    packet[0] = this->rx_length_;
+    this->enable();
+    this->write_byte(REG_FIFO | READ_BURST);
+    this->read_array(&packet[1], remaining);
+    this->disable();
+    this->rx_length_ = 0;
 
-      // See 17.6 of the datasheet
-      uint8_t lqi = packet[fifo_length - 1] & 0b01111111;
+    this->handle_packet_(packet, remaining + 1);
+  }
+}
 
-      bool success = false;
-      for (auto device : this->devices_) {
-        if (device->receive(&packet[0], fifo_length, rssi, lqi))
-          success = true;
-      }
+void CC2500Component::handle_packet_(uint8_t *packet, uint8_t length) {
+  ESP_LOGD(TAG, "  Packet length: %d", length);
 
-      if (!success) {
-        char s[fifo_length * 2 + 1];
-        to_hex(s, &packet[0], fifo_length);
-        ESP_LOGD(TAG, "Unknown message format");
-        ESP_LOGD(TAG, "  length: %d", fifo_length);
-        ESP_LOGD(TAG, "  data: 0x%s", s);
-      }
-    }
+  // See 15.4 of the datasheet
+  bool checksum_valid = (bool) (packet[length - 1] & 0b10000000);
+  if (!checksum_valid) {
+    ESP_LOGW(TAG, "Invalid CRC checksum");
+    return;
+  }
+
+  // See 17.3 of the datasheet
+  uint8_t RSSI_offset = 72;
+  float rssi = uint8_t(packet[length - 2]);
+  if (rssi >= 128)
+    rssi = ((rssi - 256) / 2) - RSSI_offset;
+  else
+    rssi = (rssi / 2) - RSSI_offset;
+
+  // See 17.6 of the datasheet
+  uint8_t lqi = packet[length - 1] & 0b01111111;
+
+  bool success = false;
+  for (auto device : this->devices_) {
+    if (device->receive(packet, length, rssi, lqi))
+      success = true;
+  }
+
+  if (!success) {
+    char s[(RX_MAX_PAYLOAD + 3) * 2 + 1];
+    to_hex(s, packet, length);
+    ESP_LOGD(TAG, "Unknown message format");
+    ESP_LOGD(TAG, "  length: %d", length);
+    ESP_LOGD(TAG, "  data: 0x%s", s);
   }
 }
 
@@ -309,6 +363,12 @@ void CC2500Component::add_device(CC2500Client *device) {
   this->devices_.push_back(device);
   if (device->packet_length > this->max_packet_length_)
     this->max_packet_length_ = device->packet_length;
+  if (!this->rx_channel_set_) {
+    this->rx_channel_ = device->get_channel();
+    this->rx_channel_set_ = true;
+  } else if (device->get_channel() != this->rx_channel_) {
+    this->rx_channel_conflict_ = true;
+  }
 }
 
 void CC2500Component::reset_() {
@@ -376,14 +436,20 @@ void CC2500Component::send(Command command) {
   ESP_LOGV(TAG, "  length: %d", command.length);
 
   this->send_strobe_(CC2500_SIDLE);
+  // Drop any packet being received; leaving IDLE also ended GDO2, so ignore that interrupt
+  this->send_strobe_(CC2500_SFRX);
+  this->rx_length_ = 0;
+  this->interrupt_received_ = false;
   this->send_strobe_(CC2500_SFTX);
 
   this->write_reg_(REG_ADDR, command.device_address);
   this->write_reg_(REG_CHANNR, command.channel);
+  this->tx_channel_ = command.channel;
 
   this->send_strobe_(CC2500_SIDLE);
   this->write_reg_(0x7F, command.data, command.length);
   //	this->send_strobe_(CC2500_SFRX);
+  this->transmitting_ = true;
   this->send_strobe_(CC2500_STX);
 
   this->commands_sent_++;

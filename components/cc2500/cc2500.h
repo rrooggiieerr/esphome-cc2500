@@ -189,6 +189,18 @@ static const uint32_t FSTXON_TIMEOUT_US = 2000;
 
 // Header bits for register access (datasheet 10.2): status registers need read + burst
 static const uint8_t READ_BURST = 0xC0;
+static const uint8_t READ_SINGLE = 0x80;
+
+// RXBYTES fields (datasheet RXBYTES register description)
+static const uint8_t RXBYTES_OVERFLOW = 0x80;
+static const uint8_t RXBYTES_NUM_MASK = 0x7F;
+// Largest payload that fits the 64 byte RX FIFO with the length byte and two status bytes
+static const uint8_t RX_MAX_PAYLOAD = 61;
+
+// MCSM1: CCA_MODE unchanged (11), RXOFF_MODE and TXOFF_MODE to RX, so the radio keeps receiving
+static const uint8_t VAL_MCSM1 = 0x3F;
+// IOCFG2: asserts at sync word, de-asserts at the end of the packet (sent or received)
+static const uint8_t VAL_IOCFG2_SYNC = 0x06;
 
 // Chip status byte (datasheet 10.1): bit 7 is CHIP_RDYn, low once power and crystal are stable
 static const uint8_t STATUS_CHIP_RDYN = 0x80;
@@ -243,6 +255,8 @@ class CC2500Component : public Component,
 
  protected:
   void receive_();
+  void handle_packet_(uint8_t *packet, uint8_t length);
+  void flush_rx_();
   void reset_();
   uint8_t write_reg_(uint8_t address, uint8_t value);
   void write_reg_(uint8_t address, uint8_t *data, uint8_t length);
@@ -262,10 +276,21 @@ class CC2500Component : public Component,
   optional<uint8_t> output_power_;
   std::vector<CC2500Client *> devices_;
   uint8_t max_packet_length_ = 0;
+  // Receive on the channel of the first registered client, channel 0 without clients
+  uint8_t rx_channel_{0};
+  bool rx_channel_set_{false};
+  bool rx_channel_conflict_{false};
+  uint8_t tx_channel_{0};
 
   uint8_t commands_sent_ = 0;
 
   bool busy_ = false;
+  // Set from the GDO2 interrupt at the end of a packet
+  volatile bool interrupt_received_{false};
+  // The next end-of-packet interrupt is for our own transmission
+  bool transmitting_{false};
+  // Length byte of a packet whose payload is still arriving, 0 when none
+  uint8_t rx_length_{0};
 };
 
 /**
@@ -281,6 +306,7 @@ class CC2500Client {
   virtual bool receive(uint8_t *data, uint8_t length, float rssi, uint8_t lqi) { return this->receive(data, length); }
   virtual bool receive(uint8_t *data, uint8_t length) { return false; }
   uint8_t packet_length;
+  uint8_t get_channel() const { return this->channel_; }
 
  protected:
   CC2500Component *parent_{nullptr};
