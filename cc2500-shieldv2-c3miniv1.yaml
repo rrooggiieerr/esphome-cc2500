@@ -15,15 +15,15 @@ spi:
 cc2500:
   spi_id: cc2500_spi
   cs_pin: GPIO1
-  # gdo0_pin: GPIO0 # Temperature
+  gdo0_pin: GPIO0  # Temperature
   gdo2_pin: GPIO5  # Interrupt
   output_power: 0xFF
 
-# Temperature sensor is currently not supported on ESP32
-# sensor:
-#   - platform: cc2500
-#     temperature:
-#       name: CC2500 Temperature
-#       update_interval: 5s
-#       entity_category: diagnostic
-#       disabled_by_default: True
+sensor:
+  - platform: cc2500
+    temperature:
+      id: cc2500_temperature
+      name: CC2500 Temperature
+      update_interval: 5s
+      entity_category: diagnostic
+      disabled_by_default: True

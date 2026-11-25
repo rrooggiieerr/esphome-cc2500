@@ -1,22 +1,23 @@
 #pragma once
 
 #include "esphome/core/component.h"
-#include "esphome/core/helpers.h"
 #include "esphome/components/sensor/sensor.h"
-#include "esphome/components/adc/adc_sensor.h"
+#include "esphome/components/voltage_sampler/voltage_sampler.h"
 #include "../cc2500.h"
 
 namespace esphome {
 namespace cc2500 {
 
-class CC2500TemperatureSensor : public adc::ADCSensor {
+class CC2500TemperatureSensor : public sensor::Sensor, public PollingComponent {
  public:
   void setup() override;
   void set_parent(CC2500Component *parent) { this->parent_ = parent; }
-  void update();
+  void update() override;
+  void dump_config() override;
 
  protected:
   CC2500Component *parent_{nullptr};
+  voltage_sampler::VoltageSampler *voltage_sampler_{nullptr};
 };
 
 }  // namespace cc2500

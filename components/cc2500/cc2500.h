@@ -7,6 +7,13 @@
 #include "esphome/components/spi/spi.h"
 
 namespace esphome {
+
+// Forward declaration: only a pointer is stored here, so the voltage_sampler header is only
+// needed where sample() is called (the temperature sensor), and only loaded with gdo0_pin
+namespace voltage_sampler {
+class VoltageSampler;
+}  // namespace voltage_sampler
+
 namespace cc2500 {
 // Command Strobes
 static const uint8_t CC2500_SRES = 0x30;  // Reset chip
@@ -176,6 +183,19 @@ static const uint8_t VAL_RCCTRL1_DEFAULT = 0x41;
 static const uint8_t VAL_RCCTRL0_DEFAULT = 0x00;
 static const uint8_t VAL_FSTEST_DEFAULT = 0x59;
 static const uint8_t VAL_PTEST_DEFAULT = 0x7F;
+// Makes the temperature sensor available in IDLE; restore the default before leaving IDLE
+// (datasheet 11.2 and PTEST register description)
+static const uint8_t VAL_PTEST_TEMPERATURE_IDLE = 0xBF;
+
+// Header bits for register access (datasheet 10.2): status registers need read + burst
+static const uint8_t READ_BURST = 0xC0;
+
+// MARCSTATE.MARC_STATE values (datasheet MARCSTATE register description)
+static const uint8_t MARCSTATE_MASK = 0x1F;
+static const uint8_t MARCSTATE_IDLE = 0x01;
+static const uint8_t MARCSTATE_RX = 0x0D;
+static const uint8_t MARCSTATE_FSTXON = 0x12;
+static const uint8_t MARCSTATE_TX = 0x13;
 static const uint8_t VAL_TEST2_DEFAULT = 0x88;
 static const uint8_t VAL_TEST1_DEFAULT = 0x31;
 static const uint8_t VAL_TEST0_DEFAULT = 0x0B;
@@ -201,12 +221,19 @@ class CC2500Component : public Component,
   void loop() override;
   void dump_config() override;
 
-  void set_gdo0_pin(InternalGPIOPin *gdo0_pin) { this->gdo0_pin_ = gdo0_pin; }
-  InternalGPIOPin *get_gdo0_pin() { return this->gdo0_pin_; }
+  void enable_temperature_sensor() { this->temperature_sensor_enabled_ = true; }
+  void set_temperature_sampler(voltage_sampler::VoltageSampler *sampler) { this->temperature_sampler_ = sampler; }
+  voltage_sampler::VoltageSampler *get_temperature_sampler() { return this->temperature_sampler_; }
   void set_gdo2_pin(InternalGPIOPin *gdo2_pin) { this->gdo2_pin_ = gdo2_pin; }
   void set_output_power(uint8_t output_power) { this->output_power_ = output_power; }
 
   void add_device(CC2500Client *device);
+
+  /// Prepare the radio for reading the temperature voltage on GDO0. Returns false when the radio is in a
+  /// transient state in which the sensor output is not valid. When restore_ptest is set on return,
+  /// end_temperature_read() must be called after sampling.
+  bool begin_temperature_read(bool &restore_ptest);
+  void end_temperature_read(bool restore_ptest);
   void send(Command command);
 
  protected:
@@ -215,9 +242,11 @@ class CC2500Component : public Component,
   uint8_t write_reg_(uint8_t address, uint8_t value);
   void write_reg_(uint8_t address, uint8_t *data, uint8_t length);
   void send_strobe_(uint8_t strobe);
+  uint8_t read_status_(uint8_t address);
   static void IRAM_ATTR receive_interrupt_(CC2500Component *cc2500);
 
-  InternalGPIOPin *gdo0_pin_{nullptr};
+  bool temperature_sensor_enabled_{false};
+  voltage_sampler::VoltageSampler *temperature_sampler_{nullptr};
   InternalGPIOPin *gdo2_pin_{nullptr};
   // 0xBB -2dB
   // 0xFE 0dB

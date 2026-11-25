@@ -140,10 +140,11 @@ void CC2500Component::setup() {
   // Frequency Synthesizer Calibration Control
   // this->write_reg_(REG_FSTEST, VAL_FSTEST_DEFAULT); // 0x59, Reset. For test only. Do not write to this register.
 
-  if (this->gdo0_pin_ != nullptr) {
-    // Enable analog temperature sensor
-    this->write_reg_(REG_IOCFG0, 0x80);
-    this->write_reg_(REG_PTEST, 0x7F);
+  if (this->temperature_sensor_enabled_) {
+    // Enable analog temperature sensor on GDO0. PTEST stays at its default here and is only
+    // changed around a read in IDLE, see begin_temperature_read()
+    this->write_reg_(REG_IOCFG0, VAL_IOCFG0_TEMPERATURE);
+    this->write_reg_(REG_PTEST, VAL_PTEST_DEFAULT);
   }
 
   // Various Test Settings
@@ -174,6 +175,46 @@ void CC2500Component::dump_config() {
   LOG_PIN("  CS PIN: ", this->cs_);
   if (this->output_power_.has_value())
     ESP_LOGCONFIG(TAG, "  Output power: %d", this->output_power_.value());
+  ESP_LOGCONFIG(TAG, "  Temperature sensor: %s", this->temperature_sensor_enabled_ ? "enabled" : "disabled");
+}
+
+uint8_t CC2500Component::read_status_(uint8_t address) {
+  // A single read of a register the radio is updating can be corrupt (datasheet 10.3), so read
+  // until two consecutive values match
+  uint8_t value = this->write_reg_(address | READ_BURST, 0x00);
+  for (uint8_t i = 0; i < 4; i++) {
+    uint8_t next = this->write_reg_(address | READ_BURST, 0x00);
+    if (next == value)
+      break;
+    value = next;
+  }
+  return value;
+}
+
+bool CC2500Component::begin_temperature_read(bool &restore_ptest) {
+  restore_ptest = false;
+  uint8_t state = this->read_status_(REG_MARCSTATE) & MARCSTATE_MASK;
+  switch (state) {
+    case MARCSTATE_IDLE:
+      // In IDLE the sensor output is only available with PTEST = 0xBF. Nothing leaves IDLE
+      // until end_temperature_read() restores the default, as strobes only run from loop()
+      this->write_reg_(REG_PTEST, VAL_PTEST_TEMPERATURE_IDLE);
+      restore_ptest = true;
+      return true;
+    case MARCSTATE_RX:
+    case MARCSTATE_FSTXON:
+    case MARCSTATE_TX:
+      // The frequency synthesizer is running, so the default PTEST works
+      return true;
+    default:
+      ESP_LOGV(TAG, "Radio in transient state 0x%02X, skipping temperature read", state);
+      return false;
+  }
+}
+
+void CC2500Component::end_temperature_read(bool restore_ptest) {
+  if (restore_ptest)
+    this->write_reg_(REG_PTEST, VAL_PTEST_DEFAULT);
 }
 
 void CC2500Component::loop() {

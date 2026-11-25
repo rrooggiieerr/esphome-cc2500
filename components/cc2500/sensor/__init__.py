@@ -1,26 +1,29 @@
 import esphome.codegen as cg
-from esphome.components import adc as adc, sensor
-from esphome.components.adc import sensor as adc_sensor
+from esphome.components import sensor
 import esphome.config_validation as cv
 from esphome.const import (
-    CONF_FILTERS as CONF_FILTERS,
-    CONF_ID as CONF_ID,
     DEVICE_CLASS_TEMPERATURE,
     ENTITY_CATEGORY_DIAGNOSTIC,
     STATE_CLASS_MEASUREMENT,
     UNIT_CELSIUS,
 )
+import esphome.final_validate as fv
 
-from .. import CC2500_DEVICE_SCHEMA, cc2500_ns, register_cc2500_device
+from .. import (
+    CC2500_DEVICE_SCHEMA,
+    CONF_CC2500_ID,
+    CONF_GDO0_PIN,
+    cc2500_ns,
+    register_cc2500_device,
+)
 
 DEPENDENCIES = ["cc2500"]
 CODEOWNERS = ["@rrooggiieerr"]
-AUTO_LOAD = ["adc", "voltage_sampler"]
 
 CONF_TEMPERATURE_VALUE = "temperature"
 
 CC2500TemperatureSensor = cc2500_ns.class_(
-    "CC2500TemperatureSensor", sensor.Sensor, cg.PollingComponent, adc_sensor.ADCSensor
+    "CC2500TemperatureSensor", sensor.Sensor, cg.PollingComponent
 )
 
 CONFIG_SCHEMA = cv.All(
@@ -33,18 +36,35 @@ CONFIG_SCHEMA = cv.All(
                 device_class=DEVICE_CLASS_TEMPERATURE,
                 state_class=STATE_CLASS_MEASUREMENT,
                 entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-            ).extend(
-                cv.polling_component_schema("60s")
-            ),  # .extend({cv.Optional(CONF_FILTERS): sensor.validate_filters}),
+            ).extend(cv.polling_component_schema("60s")),
         }
     ).extend(CC2500_DEVICE_SCHEMA),
     cv.has_at_least_one_key(CONF_TEMPERATURE_VALUE),
 )
 
 
+def _require_gdo0_pin(parent_config):
+    if CONF_GDO0_PIN not in parent_config:
+        raise cv.Invalid(
+            f"The cc2500 temperature sensor requires {CONF_GDO0_PIN} to be set on the cc2500 component"
+        )
+    return parent_config
+
+
+def _final_validate(config):
+    if CONF_TEMPERATURE_VALUE in config:
+        fv.id_declaration_match_schema(_require_gdo0_pin)(config[CONF_CC2500_ID])
+    return config
+
+
+FINAL_VALIDATE_SCHEMA = _final_validate
+
+
 async def to_code(config):
     if temperature_config := config.get(CONF_TEMPERATURE_VALUE):
         var = await sensor.new_sensor(temperature_config)
         await cg.register_component(var, temperature_config)
+        parent = await cg.get_variable(config[CONF_CC2500_ID])
+        cg.add(parent.enable_temperature_sensor())
         await register_cc2500_device(var, config)
         await sensor.register_sensor(var, temperature_config)

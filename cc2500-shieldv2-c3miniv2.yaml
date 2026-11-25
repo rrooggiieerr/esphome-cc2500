@@ -15,15 +15,15 @@ cc2500:
   cs_pin:
     number: GPIO2
     ignore_strapping_warning: True
-  # gdo0_pin: GPIO3 # Temperature
+  gdo0_pin: GPIO3  # Temperature
   gdo2_pin: GPIO5  # Interrupt
   output_power: 0xFF
 
-# Temperature sensor is currently not supported on ESP32
-# sensor:
-#   - platform: cc2500
-#     temperature:
-#       name: CC2500 Temperature
-#       update_interval: 5s
-#       entity_category: diagnostic
-#       disabled_by_default: True
+sensor:
+  - platform: cc2500
+    temperature:
+      id: cc2500_temperature
+      name: CC2500 Temperature
+      update_interval: 5s
+      entity_category: diagnostic
+      disabled_by_default: True

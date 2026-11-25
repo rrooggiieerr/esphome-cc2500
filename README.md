@@ -19,8 +19,8 @@ separate component that implements the required data format for your hardware. W
 verbose logging is enabled, it logs all incoming traffic on the default channel with default
 settings.
 
-The CC2500’s built-in temperature sensor is currently implemented in a basic way for ESP8266-based
-boards when GDO0 is connected to A0.
+The CC2500’s built-in temperature sensor can be read on ESP8266 and ESP32 boards when GDO0 is
+connected to an analog input pin. See [Temperature sensor](#temperature-sensor) below.
 
 ## Hardware required
 
@@ -53,8 +53,9 @@ C3 mini. Contact me if you’d like to purchase one!
 ## Configuration variables
 
 - __cs_pin__ (Required): The pin to use for the SPI chip select.
-- __gdo0_pin__ (Optional): The ESP pin connected to the CC2500 GDO0 pin. Required to read the
-  CC2500 temperature.
+- __gdo0_pin__ (Optional): The ESP analog input pin connected to the CC2500 GDO0 pin. Required to
+  read the CC2500 temperature. The component creates the adc sensor for this pin itself, so don't
+  configure a separate `adc` sensor on the same pin.
 - __gdo2_pin__ (Optional): The ESP pin connected to the CC2500 GDO2 pin. Required for receiving
   data.
 - __output_power__ (Optional): The transmission power for outgoing signals.
@@ -160,6 +161,33 @@ cc2500:
   gdo0_pin: GPIO0
   gdo2_pin: GPIO5 # Interrupt
   output_power: 0xFF
+```
+
+### Temperature sensor
+
+The CC2500 outputs a voltage on GDO0 that rises with temperature (0.750 V at 0 °C and 2.43 mV/°C,
+datasheet section 4.7). With `gdo0_pin` set, add the sensor like this:
+
+```
+sensor:
+  - platform: cc2500
+    temperature:
+      name: "Temperature"
+      update_interval: 60s
+```
+
+On ESP8266 the reading assumes the 220k/100k voltage divider on the A0 pin of the Wemos D1 mini.
+
+The datasheet specifies ±2 °C only after a one-point calibration at room temperature. To calibrate,
+compare the reading with a reference thermometer and correct the difference with an `offset` filter:
+
+```
+sensor:
+  - platform: cc2500
+    temperature:
+      name: "Temperature"
+      filters:
+        - offset: -1.5
 ```
 
 ## Documentation:
