@@ -190,6 +190,7 @@ static const uint32_t FSTXON_TIMEOUT_US = 2000;
 // Header bits for register access (datasheet 10.2): status registers need read + burst
 static const uint8_t READ_BURST = 0xC0;
 static const uint8_t READ_SINGLE = 0x80;
+static const uint8_t WRITE_BURST = 0x40;
 
 // RXBYTES fields (datasheet RXBYTES register description)
 static const uint8_t RXBYTES_OVERFLOW = 0x80;
@@ -219,6 +220,7 @@ static const uint8_t MARCSTATE_RX = 0x0D;
 static const uint8_t MARCSTATE_FSTXON = 0x12;
 static const uint8_t MARCSTATE_TX = 0x13;
 static const uint8_t MARCSTATE_TX_END = 0x14;
+static const uint8_t MARCSTATE_TXFIFO_UNDERFLOW = 0x16;
 static const uint8_t VAL_TEST2_DEFAULT = 0x88;
 static const uint8_t VAL_TEST1_DEFAULT = 0x31;
 static const uint8_t VAL_TEST0_DEFAULT = 0x0B;
@@ -231,7 +233,7 @@ struct Command {
   //	Modulation modulation = Modulation::TWO_FSK;
   //	bool manchester_encoding = false;
   uint8_t length;
-  uint8_t *data;
+  const uint8_t *data;
 };
 
 class CC2500Client;
@@ -267,7 +269,7 @@ class CC2500Component : public Component,
   void flush_rx_();
   void reset_();
   uint8_t write_reg_(uint8_t address, uint8_t value);
-  void write_reg_(uint8_t address, uint8_t *data, uint8_t length);
+  void write_reg_(uint8_t address, const uint8_t *data, uint8_t length);
   void send_strobe_(uint8_t strobe);
   uint8_t read_status_(uint8_t address);
   bool wait_chip_ready_();
@@ -308,7 +310,7 @@ class CC2500Client {
 
   void set_parent(CC2500Component *parent);
   /// Send a packet on this client's channel, see CC2500Component::send() for the packet format
-  void send(uint8_t *data, uint8_t length);
+  void send(const uint8_t *data, uint8_t length);
   virtual bool receive(uint8_t *data, uint8_t length, float rssi, uint8_t lqi) { return this->receive(data, length); }
   virtual bool receive(uint8_t *data, uint8_t length) { return false; }
   uint8_t packet_length;

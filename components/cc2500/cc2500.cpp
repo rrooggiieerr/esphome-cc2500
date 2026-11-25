@@ -361,6 +361,7 @@ void CC2500Component::handle_packet_(uint8_t *packet, uint8_t length) {
       success = true;
   }
 
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
   if (!success) {
     char s[(RX_MAX_PAYLOAD + 3) * 2 + 1];
     to_hex(s, sizeof(s), packet, length);
@@ -368,6 +369,7 @@ void CC2500Component::handle_packet_(uint8_t *packet, uint8_t length) {
     ESP_LOGD(TAG, "  length: %d", length);
     ESP_LOGD(TAG, "  data: 0x%s", s);
   }
+#endif
 }
 
 void CC2500Component::add_device(CC2500Client *device) {
@@ -415,11 +417,11 @@ uint8_t CC2500Component::write_reg_(uint8_t address, uint8_t value) {
   return result;
 }
 
-void CC2500Component::write_reg_(uint8_t address, uint8_t *data, uint8_t length) {
+void CC2500Component::write_reg_(uint8_t address, const uint8_t *data, uint8_t length) {
   this->enable();
   this->write_byte(address);
   // Send data
-  this->transfer_array(data, length);
+  this->write_array(data, length);
   this->disable();
 }
 
@@ -430,34 +432,38 @@ void CC2500Component::send_strobe_(uint8_t strobe) {
 }
 
 void CC2500Component::send(Command command) {
+  if (this->is_failed()) {
+    ESP_LOGW(TAG, "CC2500 not available, not sending");
+    return;
+  }
+
   // Variable packet length: the first byte is the length of the rest of the packet
   if (command.length < 2 || command.length > TX_FIFO_SIZE || command.data[0] != command.length - 1) {
     ESP_LOGE(TAG, "Invalid packet: %u bytes, length byte %u", command.length, command.length > 0 ? command.data[0] : 0);
     return;
   }
 
-  // Let a previous transmission finish, SIDLE below would abort it
+  // Let a previous transmission finish, SIDLE below would abort it. After STX the radio calibrates
+  // and settles before transmitting, so wait for a state that ends a transmission.
   if (this->transmitting_) {
     uint32_t start = micros();
-    uint8_t state;
+    bool finished;
     do {
-      state = this->read_status_(REG_MARCSTATE) & MARCSTATE_MASK;
-      if (state != MARCSTATE_TX && state != MARCSTATE_TX_END)
+      uint8_t state = this->read_status_(REG_MARCSTATE) & MARCSTATE_MASK;
+      finished = state == MARCSTATE_RX || state == MARCSTATE_IDLE || state == MARCSTATE_TXFIFO_UNDERFLOW;
+      if (finished)
         break;
       delayMicroseconds(100);
     } while (micros() - start < TX_TIMEOUT_US);
-    if (state == MARCSTATE_TX || state == MARCSTATE_TX_END)
+    if (!finished)
       ESP_LOGW(TAG, "Previous transmission did not finish");
   }
 
-  ESP_LOGV(TAG, "send");
-  ESP_LOGV(TAG, "  channel: %d", command.channel);
-  //	ESP_LOGV(TAG, "  modulation: 0x%X", (uint8_t) command.modulation);
-  //	ESP_LOGV(TAG, "  manchester encoding: %s", command.manchester_encoding ? "enabled" : "disabled");
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
   char s[TX_FIFO_SIZE * 2 + 1];
   to_hex(s, sizeof(s), command.data, command.length);
-  ESP_LOGV(TAG, "  data: 0x%s", s);
-  ESP_LOGV(TAG, "  length: %d", command.length);
+  ESP_LOGV(TAG, "Sending %u bytes on channel %u: 0x%s", command.length, command.channel, s);
+#endif
 
   this->send_strobe_(CC2500_SIDLE);
   // Drop any packet being received; leaving IDLE also ended GDO2, so ignore that interrupt
@@ -466,12 +472,10 @@ void CC2500Component::send(Command command) {
   this->interrupt_received_ = false;
   this->send_strobe_(CC2500_SFTX);
 
-  this->write_reg_(REG_ADDR, command.device_address);
   this->write_reg_(REG_CHANNR, command.channel);
   this->tx_channel_ = command.channel;
 
-  this->send_strobe_(CC2500_SIDLE);
-  this->write_reg_(0x7F, command.data, command.length);
+  this->write_reg_(REG_FIFO | WRITE_BURST, command.data, command.length);
   //	this->send_strobe_(CC2500_SFRX);
   this->transmitting_ = true;
   this->send_strobe_(CC2500_STX);
@@ -482,7 +486,7 @@ void CC2500Client::set_parent(CC2500Component *parent) {
   this->parent_->add_device(this);
 }
 
-void CC2500Client::send(uint8_t *data, uint8_t length) {
+void CC2500Client::send(const uint8_t *data, uint8_t length) {
   cc2500::Command command = cc2500::Command();
   command.device_address = this->device_address_;
   command.channel = this->channel_;
