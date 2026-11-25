@@ -9,13 +9,14 @@
 namespace esphome {
 namespace cc2500 {
 
-class CC2500TemperatureSensor: public adc::ADCSensor {
-public:
-	void setup() override;
-	void set_parent(CC2500Component *parent) { this->parent_ = parent; }
-	void update();
-protected:
-	CC2500Component *parent_ { nullptr };
+class CC2500TemperatureSensor : public adc::ADCSensor {
+ public:
+  void setup() override;
+  void set_parent(CC2500Component *parent) { this->parent_ = parent; }
+  void update();
+
+ protected:
+  CC2500Component *parent_{nullptr};
 };
 
 }  // namespace cc2500

@@ -13,8 +13,8 @@ spi:
 cc2500:
   spi_id: cc2500_spi
   cs_pin: GPIO16
-  gdo0_pin: A0 # Temperature
-  gdo2_pin: GPIO15 # Interrupt
+  gdo0_pin: A0  # Temperature
+  gdo2_pin: GPIO15  # Interrupt
   output_power: 0xFF
 
 sensor:

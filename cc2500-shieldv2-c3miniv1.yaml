@@ -7,8 +7,8 @@ external_components:
 spi:
   id: cc2500_spi
   clk_pin:
-     number: GPIO2
-     ignore_strapping_warning: True
+    number: GPIO2
+    ignore_strapping_warning: True
   mosi_pin: GPIO4
   miso_pin: GPIO3
 
@@ -16,7 +16,7 @@ cc2500:
   spi_id: cc2500_spi
   cs_pin: GPIO1
   # gdo0_pin: GPIO0 # Temperature
-  gdo2_pin: GPIO5 # Interrupt
+  gdo2_pin: GPIO5  # Interrupt
   output_power: 0xFF
 
 # Temperature sensor is currently not supported on ESP32

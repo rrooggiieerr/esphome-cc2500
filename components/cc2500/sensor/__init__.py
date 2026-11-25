@@ -1,15 +1,17 @@
 import esphome.codegen as cg
-import esphome.config_validation as cv
-from esphome.components import adc, sensor
+from esphome.components import adc as adc, sensor
 from esphome.components.adc import sensor as adc_sensor
-from esphome.const import CONF_ID, ENTITY_CATEGORY_DIAGNOSTIC, UNIT_CELSIUS,\
-    DEVICE_CLASS_TEMPERATURE, STATE_CLASS_MEASUREMENT, CONF_FILTERS
-
-from .. import (
-    CC2500_DEVICE_SCHEMA,
-    cc2500_ns,
-    register_cc2500_device,
+import esphome.config_validation as cv
+from esphome.const import (
+    CONF_FILTERS as CONF_FILTERS,
+    CONF_ID as CONF_ID,
+    DEVICE_CLASS_TEMPERATURE,
+    ENTITY_CATEGORY_DIAGNOSTIC,
+    STATE_CLASS_MEASUREMENT,
+    UNIT_CELSIUS,
 )
+
+from .. import CC2500_DEVICE_SCHEMA, cc2500_ns, register_cc2500_device
 
 DEPENDENCIES = ["cc2500"]
 CODEOWNERS = ["@rrooggiieerr"]
@@ -31,10 +33,12 @@ CONFIG_SCHEMA = cv.All(
                 device_class=DEVICE_CLASS_TEMPERATURE,
                 state_class=STATE_CLASS_MEASUREMENT,
                 entity_category=ENTITY_CATEGORY_DIAGNOSTIC,
-            ).extend(cv.polling_component_schema("60s")), #.extend({cv.Optional(CONF_FILTERS): sensor.validate_filters}),
+            ).extend(
+                cv.polling_component_schema("60s")
+            ),  # .extend({cv.Optional(CONF_FILTERS): sensor.validate_filters}),
         }
     ).extend(CC2500_DEVICE_SCHEMA),
-    cv.has_at_least_one_key(CONF_TEMPERATURE_VALUE)
+    cv.has_at_least_one_key(CONF_TEMPERATURE_VALUE),
 )
 
 

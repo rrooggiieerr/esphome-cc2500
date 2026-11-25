@@ -13,5 +13,5 @@ spi:
 cc2500:
   spi_id: cc2500_spi
   cs_pin: GPIO15
-  gdo2_pin: GPIO5 # Interrupt
+  gdo2_pin: GPIO5  # Interrupt
   output_power: 0xFF
