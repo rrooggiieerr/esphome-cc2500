@@ -1,8 +1,6 @@
 #include "esphome/core/log.h"
 #include "cc2500.h"
 
-#include <cinttypes>
-
 namespace esphome {
 namespace cc2500 {
 
@@ -66,7 +64,7 @@ void CC2500Component::setup() {
       ESP_LOGW(TAG, "Packet length %u is longer than the supported %u", packet_length, RX_MAX_PAYLOAD);
     packet_length = RX_MAX_PAYLOAD;
   }
-  ESP_LOGCONFIG(TAG, "Max packet length: %u", packet_length);
+  this->max_packet_length_ = packet_length;
   this->write_reg_(REG_PKTLEN, packet_length);
 
   //    // GDO2 Output Pin Configuration
@@ -197,10 +195,11 @@ void CC2500Component::dump_config() {
   LOG_PIN("  CS PIN: ", this->cs_);
   ESP_LOGCONFIG(TAG, "  PARTNUM: 0x%02X, VERSION: 0x%02X", this->partnum_, this->version_);
   if (!this->is_failed()) {
-    ESP_LOGCONFIG(TAG, "  Radio state: 0x%02X, channel: %u, GDO2 interrupt: %s",
-                  this->read_status_(REG_MARCSTATE) & MARCSTATE_MASK, this->read_reg_(REG_CHANNR),
-                  this->gdo2_pin_ != nullptr ? "yes" : "no");
+    ESP_LOGCONFIG(TAG, "  Radio state: 0x%02X, channel: %u", this->read_status_(REG_MARCSTATE) & MARCSTATE_MASK,
+                  this->read_reg_(REG_CHANNR));
   }
+  LOG_PIN("  GDO2 Pin: ", this->gdo2_pin_);
+  ESP_LOGCONFIG(TAG, "  Receive channel: %u, max packet length: %u", this->rx_channel_, this->max_packet_length_);
   if (this->output_power_.has_value())
     ESP_LOGCONFIG(TAG, "  Output power: %d", this->output_power_.value());
   ESP_LOGCONFIG(TAG, "  Temperature sensor: %s", this->temperature_sensor_enabled_ ? "enabled" : "disabled");
@@ -340,22 +339,21 @@ void CC2500Component::receive_() {
 }
 
 void CC2500Component::handle_packet_(uint8_t *packet, uint8_t length) {
-  ESP_LOGD(TAG, "  Packet length: %d", length);
+  ESP_LOGV(TAG, "Packet length: %d", length);
 
   // See 15.4 of the datasheet
-  bool checksum_valid = (bool) (packet[length - 1] & 0b10000000);
+  bool checksum_valid = packet[length - 1] & 0b10000000;
   if (!checksum_valid) {
     ESP_LOGW(TAG, "Invalid CRC checksum");
     return;
   }
 
   // See 17.3 of the datasheet
-  uint8_t RSSI_offset = 72;
   float rssi = uint8_t(packet[length - 2]);
   if (rssi >= 128)
-    rssi = ((rssi - 256) / 2) - RSSI_offset;
+    rssi = ((rssi - 256) / 2) - RSSI_OFFSET;
   else
-    rssi = (rssi / 2) - RSSI_offset;
+    rssi = (rssi / 2) - RSSI_OFFSET;
 
   // See 17.6 of the datasheet
   uint8_t lqi = packet[length - 1] & 0b01111111;

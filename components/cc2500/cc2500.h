@@ -1,7 +1,6 @@
 #pragma once
 
 #include <vector>
-#include <list>
 
 #include "esphome/core/component.h"
 #include "esphome/components/spi/spi.h"
@@ -197,6 +196,8 @@ static const uint8_t RXBYTES_OVERFLOW = 0x80;
 static const uint8_t RXBYTES_NUM_MASK = 0x7F;
 // Largest payload that fits the 64 byte RX FIFO with the length byte and two status bytes
 static const uint8_t RX_MAX_PAYLOAD = 61;
+// RSSI offset in dB for the configured 250 kBaud data rate (datasheet 17.3, Table 25)
+static const uint8_t RSSI_OFFSET = 72;
 // Packets read from the RX FIFO in one go before they're passed to the clients
 static const uint8_t RX_BUFFER_SIZE = 128;
 static const uint8_t TX_FIFO_SIZE = 64;
