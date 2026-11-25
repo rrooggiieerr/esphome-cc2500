@@ -197,6 +197,8 @@ static const uint8_t RXBYTES_OVERFLOW = 0x80;
 static const uint8_t RXBYTES_NUM_MASK = 0x7F;
 // Largest payload that fits the 64 byte RX FIFO with the length byte and two status bytes
 static const uint8_t RX_MAX_PAYLOAD = 61;
+// Packets read from the RX FIFO in one go before they're passed to the clients
+static const uint8_t RX_BUFFER_SIZE = 128;
 static const uint8_t TX_FIFO_SIZE = 64;
 // Upper bound for a transmission to finish before the next one starts
 static const uint32_t TX_TIMEOUT_US = 50000;
@@ -268,7 +270,11 @@ class CC2500Component : public Component,
   void handle_packet_(uint8_t *packet, uint8_t length);
   void flush_rx_();
   void reset_();
-  uint8_t write_reg_(uint8_t address, uint8_t value);
+  void write_reg_(uint8_t address, uint8_t value);
+  /// Read a configuration register or the RX FIFO
+  uint8_t read_reg_(uint8_t address);
+  /// Read a byte after the given header byte (address with read and burst bits)
+  uint8_t read_(uint8_t header);
   void write_reg_(uint8_t address, const uint8_t *data, uint8_t length);
   void send_strobe_(uint8_t strobe);
   uint8_t read_status_(uint8_t address);

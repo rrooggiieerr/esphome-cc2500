@@ -198,7 +198,7 @@ void CC2500Component::dump_config() {
   ESP_LOGCONFIG(TAG, "  PARTNUM: 0x%02X, VERSION: 0x%02X", this->partnum_, this->version_);
   if (!this->is_failed()) {
     ESP_LOGCONFIG(TAG, "  Radio state: 0x%02X, channel: %u, GDO2 interrupt: %s",
-                  this->read_status_(REG_MARCSTATE) & MARCSTATE_MASK, this->write_reg_(REG_CHANNR | READ_SINGLE, 0x00),
+                  this->read_status_(REG_MARCSTATE) & MARCSTATE_MASK, this->read_reg_(REG_CHANNR),
                   this->gdo2_pin_ != nullptr ? "yes" : "no");
   }
   if (this->output_power_.has_value())
@@ -209,9 +209,9 @@ void CC2500Component::dump_config() {
 uint8_t CC2500Component::read_status_(uint8_t address) {
   // A single read of a register the radio is updating can be corrupt (datasheet 10.3), so read
   // until two consecutive values match
-  uint8_t value = this->write_reg_(address | READ_BURST, 0x00);
+  uint8_t value = this->read_(address | READ_BURST);
   for (uint8_t i = 0; i < 4; i++) {
-    uint8_t next = this->write_reg_(address | READ_BURST, 0x00);
+    uint8_t next = this->read_(address | READ_BURST);
     if (next == value)
       break;
     value = next;
@@ -293,26 +293,29 @@ void CC2500Component::flush_rx_() {
 }
 
 void CC2500Component::receive_() {
-  // Packets that arrive while loop() is busy queue up in the RX FIFO, so read all complete packets.
+  // Packets that arrive while loop() is busy queue up in the RX FIFO. Read all complete packets first
+  // and pass them to the clients afterwards, so the FIFO is emptied quickly while clients are slow.
   // A packet is: length byte, payload, RSSI and LQI/CRC status bytes.
-  for (;;) {
+  uint8_t buffer[RX_BUFFER_SIZE];
+  uint8_t used = 0;
+  while (used + RX_MAX_PAYLOAD + 3 <= RX_BUFFER_SIZE) {
     uint8_t rxbytes = this->read_status_(REG_RXBYTES);
     if (rxbytes & RXBYTES_OVERFLOW) {
       ESP_LOGW(TAG, "RX FIFO overflow, flushing");
       this->flush_rx_();
-      return;
+      break;
     }
     uint8_t available = rxbytes & RXBYTES_NUM_MASK;
 
     if (this->rx_length_ == 0) {
       // Don't read the length byte while it's the only byte: the packet is still arriving
       if (available < 2)
-        return;
-      uint8_t length = this->write_reg_(REG_FIFO | READ_SINGLE, 0x00);
+        break;
+      uint8_t length = this->read_reg_(REG_FIFO);
       if (length == 0 || length > RX_MAX_PAYLOAD) {
         ESP_LOGW(TAG, "Invalid packet length %u, flushing", length);
         this->flush_rx_();
-        return;
+        break;
       }
       this->rx_length_ = length;
       available--;
@@ -321,18 +324,19 @@ void CC2500Component::receive_() {
     // Payload and the two status bytes; wait for the rest if the packet is still arriving
     uint8_t remaining = this->rx_length_ + 2;
     if (available < remaining)
-      return;
+      break;
 
-    uint8_t packet[RX_MAX_PAYLOAD + 3];
-    packet[0] = this->rx_length_;
+    buffer[used] = this->rx_length_;
     this->enable();
     this->write_byte(REG_FIFO | READ_BURST);
-    this->read_array(&packet[1], remaining);
+    this->read_array(&buffer[used + 1], remaining);
     this->disable();
+    used += remaining + 1;
     this->rx_length_ = 0;
-
-    this->handle_packet_(packet, remaining + 1);
   }
+
+  for (uint8_t i = 0; i < used; i += buffer[i] + 3)
+    this->handle_packet_(&buffer[i], buffer[i] + 3);
 }
 
 void CC2500Component::handle_packet_(uint8_t *packet, uint8_t length) {
@@ -410,13 +414,22 @@ bool CC2500Component::wait_chip_ready_() {
   return ready;
 }
 
-uint8_t CC2500Component::write_reg_(uint8_t address, uint8_t value) {
+void CC2500Component::write_reg_(uint8_t address, uint8_t value) {
   this->enable();
   this->write_byte(address);
-  uint8_t result = this->transfer_byte(value);
+  this->write_byte(value);
   this->disable();
-  return result;
 }
+
+uint8_t CC2500Component::read_(uint8_t header) {
+  this->enable();
+  this->write_byte(header);
+  uint8_t value = this->transfer_byte(0x00);
+  this->disable();
+  return value;
+}
+
+uint8_t CC2500Component::read_reg_(uint8_t address) { return this->read_(address | READ_SINGLE); }
 
 void CC2500Component::write_reg_(uint8_t address, const uint8_t *data, uint8_t length) {
   this->enable();
