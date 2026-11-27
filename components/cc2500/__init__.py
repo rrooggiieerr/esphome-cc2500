@@ -88,7 +88,9 @@ _BASE_SCHEMA = (
     .extend(spi.spi_device_schema(cs_pin_required=True))
 )
 
-CONFIG_SCHEMA = cv.All(_BASE_SCHEMA, _build_gdo0_adc)
+CONFIG_SCHEMA = cv.All(
+    _BASE_SCHEMA, cv.require_esphome_version(2026, 11, 0), _build_gdo0_adc
+)
 
 
 async def _create_internal_adc(config):

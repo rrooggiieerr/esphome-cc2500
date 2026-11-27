@@ -12,7 +12,7 @@
 
 This [ESPHome External Component](https://esphome.io/components/external_components) allows you to
 transmit and receive data using a compatible CC2500 transceiver. Other components that depend on
-the CC2500 can build upon it.
+the CC2500 can build upon it. It requires ESPHome 2026.11.0 or newer.
 
 This component itself doesn't let you send data nor interpret the received data, you need a
 separate component that implements the required data format for your hardware. It receives on

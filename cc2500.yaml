@@ -10,6 +10,7 @@ esphome:
   name_add_mac_suffix: false
   friendly_name: ${friendly_name}
   comment: "Controls CC2500 devices"
+  min_version: 2026.11.0
 
 esp8266:
   board: d1_mini
