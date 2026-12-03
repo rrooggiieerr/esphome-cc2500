@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cinttypes>
+#include <cstring>
 
 namespace esphome {
 namespace cc2500 {
@@ -250,8 +251,11 @@ void CC2500Component::loop() {
     }
 
     // MCSM1 keeps the radio in RX
-    this->receive_();
+    this->read_fifo_();
   }
+  // Also packets read before sending
+  if (this->rx_used_ != 0)
+    this->handle_packets_();
 
   // MCSM1 goes from RX to TX and back without IDLE, so only sending calibrates (IDLE -> TX). While only
   // receiving, calibrate periodically, as the synthesizer drifts with the temperature.
@@ -328,12 +332,12 @@ void CC2500Component::flush_rx_() {
   this->rx_length_ = 0;
 }
 
-void CC2500Component::receive_() {
+void CC2500Component::read_fifo_() {
   // Packets that arrive while loop() is busy queue up in the RX FIFO. Read all complete packets first
   // and pass them to the clients afterwards, so the FIFO is emptied quickly while clients are slow.
   // A packet is: length byte, payload, RSSI and LQI/CRC status bytes.
-  uint8_t buffer[RX_BUFFER_SIZE];
-  uint8_t used = 0;
+  uint8_t *buffer = this->rx_buffer_;
+  uint8_t &used = this->rx_used_;
   while (used + RX_MAX_PAYLOAD + 3 <= RX_BUFFER_SIZE) {
     uint8_t rxbytes = this->read_status_(REG_RXBYTES);
     if (rxbytes & RXBYTES_OVERFLOW) {
@@ -370,7 +374,14 @@ void CC2500Component::receive_() {
     used += remaining + 1;
     this->rx_length_ = 0;
   }
+}
 
+void CC2500Component::handle_packets_() {
+  // A copy, as a client may send, which reads the FIFO into rx_buffer_
+  uint8_t buffer[RX_BUFFER_SIZE];
+  uint8_t used = this->rx_used_;
+  memcpy(buffer, this->rx_buffer_, used);
+  this->rx_used_ = 0;
   for (uint8_t i = 0; i < used; i += buffer[i] + 3)
     this->handle_packet_(&buffer[i], buffer[i] + 3);
 }
@@ -524,8 +535,10 @@ void CC2500Component::send(Command command) {
   ESP_LOGV(TAG, "Sending %u bytes on channel %u: 0x%s", command.length, command.channel, s);
 #endif
 
+  // Keep complete packets, such as an acknowledgement not handled yet, for the next loop()
+  this->read_fifo_();
   this->send_strobe_(CC2500_SIDLE);
-  // Drop any packet being received; leaving IDLE also ended GDO2, so ignore that interrupt
+  // Drop a packet still being received; leaving IDLE also ended GDO2, so ignore that interrupt
   this->send_strobe_(CC2500_SFRX);
   this->rx_length_ = 0;
   this->interrupt_received_ = false;

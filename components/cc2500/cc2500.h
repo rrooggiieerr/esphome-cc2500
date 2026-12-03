@@ -272,7 +272,8 @@ class CC2500Component : public Component,
   void send(Command command);
 
  protected:
-  void receive_();
+  void read_fifo_();
+  void handle_packets_();
   void calibrate_();
   void handle_packet_(uint8_t *packet, uint8_t length);
   void flush_rx_();
@@ -317,6 +318,9 @@ class CC2500Component : public Component,
   bool transmitting_{false};
   // Length byte of a packet whose payload is still arriving, 0 when none
   uint8_t rx_length_{0};
+  // Packets read from the RX FIFO, handled in loop()
+  uint8_t rx_buffer_[RX_BUFFER_SIZE];
+  uint8_t rx_used_{0};
   // Last frequency synthesizer calibration, done on IDLE -> RX or TX
   uint32_t last_calibration_{0};
   uint32_t packets_received_{0};
