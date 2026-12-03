@@ -392,27 +392,18 @@ void CC2500Component::handle_packet_(uint8_t *packet, uint8_t length) {
   bool checksum_valid = packet[length - 1] & 0b10000000;
   this->packets_received_++;
 
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
-  // Frequency offset of the sender estimated by the demodulator, signed, in steps of f_XOSC / 2^14
-  // (datasheet 14.1). Of the last received packet, so of this one unless more packets were queued.
-  float frequency_offset = int8_t(this->read_status_(REG_FREQEST)) * (XOSC_HZ / 16384.0f) / 1000.0f;
-#endif
-
   if (!checksum_valid) {
     ESP_LOGW(TAG, "Invalid CRC checksum");
 #if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_DEBUG
     // A packet with bit errors still looks like a packet; a misread one has a wrong length or random bytes
     char s[(RX_MAX_PAYLOAD + 3) * 2 + 1];
     to_hex(s, sizeof(s), packet, length);
-    ESP_LOGD(TAG, "  length: %u, RSSI: %.1f dBm, LQI: %u, frequency offset: %.1f kHz, data: 0x%s", length, rssi, lqi,
-             frequency_offset, s);
+    ESP_LOGD(TAG, "  length: %u, RSSI: %.1f dBm, LQI: %u, data: 0x%s", length, rssi, lqi, s);
 #endif
     return;
   }
   this->packets_valid_++;
-#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERBOSE
-  ESP_LOGV(TAG, "Packet: RSSI %.1f dBm, LQI %u, frequency offset %.1f kHz", rssi, lqi, frequency_offset);
-#endif
+  ESP_LOGV(TAG, "Packet: RSSI %.1f dBm, LQI %u", rssi, lqi);
 
   bool success = false;
   for (auto device : this->devices_) {
