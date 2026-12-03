@@ -254,6 +254,9 @@ class CC2500Component : public Component,
   void enable_temperature_sensor() { this->temperature_sensor_enabled_ = true; }
   void set_temperature_sampler(voltage_sampler::VoltageSampler *sampler) { this->temperature_sampler_ = sampler; }
   voltage_sampler::VoltageSampler *get_temperature_sampler() { return this->temperature_sampler_; }
+  /// Received packets since boot, and those with a valid CRC
+  uint32_t get_packets_received() const { return this->packets_received_; }
+  uint32_t get_packets_valid() const { return this->packets_valid_; }
   void set_gdo2_pin(InternalGPIOPin *gdo2_pin) { this->gdo2_pin_ = gdo2_pin; }
   void set_output_power(uint8_t output_power) { this->output_power_ = output_power; }
 
@@ -316,6 +319,8 @@ class CC2500Component : public Component,
   uint8_t rx_length_{0};
   // Last frequency synthesizer calibration, done on IDLE -> RX or TX
   uint32_t last_calibration_{0};
+  uint32_t packets_received_{0};
+  uint32_t packets_valid_{0};
 };
 
 /**

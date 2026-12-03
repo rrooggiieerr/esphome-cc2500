@@ -49,5 +49,23 @@ void CC2500TemperatureSensor::update() {
   this->publish_state(temperature);
 }
 
+void CC2500PacketSuccessSensor::dump_config() {
+  LOG_SENSOR("", "CC2500 Packet success", this);
+  LOG_UPDATE_INTERVAL(this);
+}
+
+void CC2500PacketSuccessSensor::update() {
+  uint32_t received = this->parent_->get_packets_received();
+  uint32_t valid = this->parent_->get_packets_valid();
+  uint32_t new_received = received - this->last_received_;
+  uint32_t new_valid = valid - this->last_valid_;
+  this->last_received_ = received;
+  this->last_valid_ = valid;
+  // Nothing received, no percentage
+  if (new_received == 0)
+    return;
+  this->publish_state(100.0f * new_valid / new_received);
+}
+
 }  // namespace cc2500
 }  // namespace esphome
