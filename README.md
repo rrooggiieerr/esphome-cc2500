@@ -73,6 +73,11 @@ Components that use the CC2500, like LivingColors, register as a client by exten
   packet. A packet is at most 64 bytes, and received payloads at most 61 bytes.
 - Receiving needs `gdo2_pin`: the CC2500 signals the end of a packet on GDO2.
 - Sending interrupts a packet that is being received, and doesn't wait for the channel to be clear.
+- The radio configuration of the client's protocol, such as frequency, data rate, modulation and
+  receiver settings, is set by overriding `get_register_settings()` with a list of registers and
+  values. They're written over the reset defaults, those of the first client that has any. Registers
+  the CC2500 component needs itself, like GDO2, packet length and packet handling, channel and state
+  machine, are kept.
 
 ### ESPHome example configuration
 

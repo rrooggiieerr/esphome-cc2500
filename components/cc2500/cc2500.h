@@ -1,5 +1,6 @@
 #pragma once
 
+#include <span>
 #include <vector>
 
 #include "esphome/core/component.h"
@@ -109,21 +110,13 @@ static const uint8_t VAL_PKTCTRL1_DEFAULT = 0x04;
 static const uint8_t VAL_PKTCTRL0_DEFAULT = 0x45;
 static const uint8_t VAL_ADDR_DEFAULT = 0x00;
 static const uint8_t VAL_FSCTRL1_DEFAULT = 0x0F;
-static const uint8_t VAL_FSCTRL1 = 0x09;
 static const uint8_t VAL_FSCTRL0_DEFAULT = 0x00;
-static const uint8_t VAL_FREQ2 = 0x5D;
 static const uint8_t VAL_FREQ1_DEFAULT = 0xC4;
-static const uint8_t VAL_FREQ1 = 0x93;
 static const uint8_t VAL_FREQ0_DEFAULT = 0xEC;
-static const uint8_t VAL_FREQ0 = 0xB1;
 static const uint8_t VAL_MDMCFG4_DEFAULT = 0x8C;
-static const uint8_t VAL_MDMCFG4 = 0x2D;
 static const uint8_t VAL_MDMCFG3_DEFAULT = 0x22;
-static const uint8_t VAL_MDMCFG3 = 0x3B;
 static const uint8_t VAL_MDMCFG2_DEFAULT = 0x02;
-static const uint8_t VAL_MDMCFG2 = 0x73;  // Modulation format MSK
 static const uint8_t VAL_MDMCFG1_DEFAULT = 0x22;
-static const uint8_t VAL_MDMCFG1 = 0xA2;
 static const uint8_t VAL_MDMCFG0_DEFAULT = 0xF8;
 static const uint8_t VAL_DEVIATN_DEFAULT = 0x47;
 // static const uint8_t VAL_DEVIATN  = 0x01;
@@ -132,10 +125,7 @@ static const uint8_t VAL_DEVIATN_DEFAULT = 0x47;
 static const uint8_t VAL_MCSM0_DEFAULT = 0x36;
 static const uint8_t VAL_MCSM0 = 0x18;  // Automatically calibrate when going from IDLE to RX or TX (or FSTXON)
 static const uint8_t VAL_FOCCFG_DEFAULT = 0x36;
-static const uint8_t VAL_FOCCFG = 0x1D;
 static const uint8_t VAL_BSCFG_DEFAULT = 0x6C;
-static const uint8_t VAL_BSCFG = 0x1C;
-static const uint8_t VAL_AGCCTRL2 = 0xC7;
 
 // AGCCTRL2 – AGC Control settings
 // Reduces the maximum allowable DVGA gain.
@@ -166,9 +156,7 @@ static const uint8_t MAGN_TARGET_42DB = 0b00000111;
 // Resets AGCCTRL2 to default settings
 static const uint8_t VAL_AGCCTRL2_DEFAULT = 0x03;
 
-static const uint8_t VAL_AGCCTRL1 = 0x00;
 static const uint8_t VAL_AGCCTRL1_DEFAULT = 0x40;
-static const uint8_t VAL_AGCCTRL0 = 0xB2;
 static const uint8_t VAL_AGCCTRL0_DEFAULT = 0x91;
 // static const uint8_t VAL_WOREVT1  = 0x87;
 // static const uint8_t VAL_WOREVT0  = 0x6B;
@@ -249,6 +237,12 @@ struct Command {
 
 class CC2500Client;
 
+/// A configuration register and the value a client wants in it
+struct RegisterSetting {
+  uint8_t address;
+  uint8_t value;
+};
+
 class CC2500Component : public Component,
                         public spi::SPIDevice<spi::BIT_ORDER_MSB_FIRST, spi::CLOCK_POLARITY_LOW,
                                               spi::CLOCK_PHASE_LEADING, spi::DATA_RATE_2MHZ> {
@@ -279,6 +273,7 @@ class CC2500Component : public Component,
   void calibrate_();
   void handle_packet_(uint8_t *packet, uint8_t length);
   void flush_rx_();
+  void write_client_settings_();
   void reset_();
   void write_reg_(uint8_t address, uint8_t value);
   /// Read a configuration register or the RX FIFO
@@ -307,6 +302,8 @@ class CC2500Component : public Component,
   // Read back from the modem configuration in setup(), so they follow the configured data rate
   uint32_t data_rate_{0};
   uint8_t rssi_offset_{0};
+  // Number of register settings written from the client
+  uint8_t client_settings_{0};
   bool rx_channel_set_{false};
   bool rx_channel_conflict_{false};
   uint8_t tx_channel_{0};
@@ -339,6 +336,9 @@ class CC2500Client {
   virtual bool receive(uint8_t *data, uint8_t length) { return false; }
   uint8_t get_channel() const { return this->channel_; }
   uint8_t get_packet_length() const { return this->packet_length_; }
+  /// Configuration registers for the client's protocol, such as frequency, data rate, modulation and receiver
+  /// settings, written over the reset defaults. Registers the hub needs itself are skipped.
+  virtual std::span<const RegisterSetting> get_register_settings() const { return {}; }
 
  protected:
   CC2500Component *parent_{nullptr};

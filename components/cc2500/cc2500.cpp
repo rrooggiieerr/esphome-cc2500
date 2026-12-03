@@ -1,6 +1,7 @@
 #include "esphome/core/log.h"
 #include "cc2500.h"
 
+#include <algorithm>
 #include <cinttypes>
 
 namespace esphome {
@@ -91,27 +92,10 @@ void CC2500Component::setup() {
   this->write_reg_(REG_PKTCTRL1, VAL_PKTCTRL1_DEFAULT);
   this->write_reg_(REG_PKTCTRL0, VAL_PKTCTRL0_DEFAULT);
 
-  // Frequency Synthesizer Control
-  this->write_reg_(REG_FSCTRL1, VAL_FSCTRL1);  // 0x09
-  this->write_reg_(REG_FSCTRL0, VAL_FSCTRL0_DEFAULT);
-
-  // Frequency Control Word
-  this->write_reg_(REG_FREQ2, VAL_FREQ2);  // 0x5D
-  this->write_reg_(REG_FREQ1, VAL_FREQ1);  // 0x93
-  this->write_reg_(REG_FREQ0, VAL_FREQ0);  // 0xB1
-
-  // Modem Configuration
-  this->write_reg_(REG_MDMCFG4, VAL_MDMCFG4);  // 0x2D
-  this->write_reg_(REG_MDMCFG3, VAL_MDMCFG3);  // 0x3B
-  this->write_reg_(REG_MDMCFG2, VAL_MDMCFG2);  // 0x73, Modulation format MSK
-  // this->write_reg_(REG_MDMCFG1, VAL_MDMCFG1); // 0xA2
-  this->write_reg_(REG_MDMCFG1, VAL_MDMCFG1_DEFAULT);
-  this->write_reg_(REG_MDMCFG0, VAL_MDMCFG0_DEFAULT);
+  // Frequency, data rate, modulation and receiver settings come from the client, over the reset defaults
+  this->write_client_settings_();
   this->data_rate_ = data_rate(this->read_reg_(REG_MDMCFG4), this->read_reg_(REG_MDMCFG3));
   this->rssi_offset_ = rssi_offset(this->data_rate_);
-
-  // Modem Deviation Setting
-  this->write_reg_(REG_DEVIATN, VAL_DEVIATN_DEFAULT);
 
   // this->write_reg_(REG_MCSM2, 0x07); // 0x07
   // this->write_reg_(REG_MCSM1, 0x30); // 0x30
@@ -121,29 +105,9 @@ void CC2500Component::setup() {
   // this->write_reg_(REG_MCSM0, VAL_MCSM0_DEFAULT);
   this->write_reg_(REG_MCSM0, VAL_MCSM0);
 
-  //    // Frequency Offset Compensation
-  //    //this->write_reg_(REG_FOCCFG, VAL_FOCCFG); // 0x1D
-  //    this->write_reg_(REG_FOCCFG, VAL_FOCCFG_DEFAULT);
-  //
-  //    // Bit Synchronization Configuration
-  //    //this->write_reg_(REG_BSCFG, VAL_BSCFG); // 0x1C
-  //    this->write_reg_(REG_BSCFG, VAL_BSCFG_DEFAULT);
-
-  // AGC Control
-  //    this->write_reg_(REG_AGCCTRL2, VAL_AGCCTRL2_DEFAULT);
-  //    // this->write_reg_(REG_AGCCTRL2, VAL_AGCCTRL2); // 0xC7
-  //    //this->write_reg_(REG_AGCCTRL2, 0x07);
-  //    this->write_reg_(REG_AGCCTRL1, VAL_AGCCTRL1_DEFAULT);
-  //    //this->write_reg_(REG_AGCCTRL1, VAL_AGCCTRL1); // 0x00
-  //    this->write_reg_(REG_AGCCTRL0, VAL_AGCCTRL0_DEFAULT);
-  //    //this->write_reg_(REG_AGCCTRL0, VAL_AGCCTRL0); // 0xB2
-
   // this->write_reg_(REG_WOREVT1, 0x87);
   // this->write_reg_(REG_WOREVT0, 0x6B);
   // this->write_reg_(REG_WORCTRL, 0xF8);
-
-  // Front End RX Configuration
-  this->write_reg_(REG_FREND1, VAL_FREND1_DEFAULT);
 
   // Front End TX configuration
   this->write_reg_(REG_FREND0, VAL_FREND0_DEFAULT);
@@ -206,6 +170,7 @@ void CC2500Component::dump_config() {
   LOG_PIN("  GDO2 Pin: ", this->gdo2_pin_);
   ESP_LOGCONFIG(TAG, "  Receive channel: %u, max packet length: %u", this->rx_channel_, this->max_packet_length_);
   ESP_LOGCONFIG(TAG, "  Data rate: %" PRIu32 " baud, RSSI offset: %u dB", this->data_rate_, this->rssi_offset_);
+  ESP_LOGCONFIG(TAG, "  Register settings from the client: %u", this->client_settings_);
   if (this->output_power_.has_value())
     ESP_LOGCONFIG(TAG, "  Output power: %d", this->output_power_.value());
   ESP_LOGCONFIG(TAG, "  Temperature sensor: %s", this->temperature_sensor_enabled_ ? "enabled" : "disabled");
@@ -308,6 +273,51 @@ void CC2500Component::calibrate_() {
   this->send_strobe_(CC2500_SIDLE);
   this->send_strobe_(CC2500_SRX);
   this->last_calibration_ = millis();
+}
+
+// Registers the hub configures itself, so not from a client
+static bool is_hub_register(uint8_t address) {
+  switch (address) {
+    case REG_IOCFG2:    // End of packet interrupt
+    case REG_IOCFG0:    // Temperature sensor
+    case REG_PKTLEN:    // Longest packet of the clients
+    case REG_PKTCTRL1:  // Status bytes appended, for CRC, RSSI and LQI
+    case REG_PKTCTRL0:  // Variable packet length and CRC
+    case REG_CHANNR:    // The client's channel
+    case REG_MCSM1:     // RX after RX and TX
+    case REG_MCSM0:     // Calibration
+    case REG_FREND0:    // PATABLE index for output_power
+      return true;
+    default:
+      // Status registers, PATABLE and FIFO aren't configuration registers
+      return address >= REG_PARTNUM;
+  }
+}
+
+void CC2500Component::write_client_settings_() {
+  // The settings of the first client that has any; other clients should use the same radio configuration
+  std::span<const RegisterSetting> settings;
+  for (auto *device : this->devices_) {
+    auto device_settings = device->get_register_settings();
+    if (device_settings.empty())
+      continue;
+    if (settings.empty()) {
+      settings = device_settings;
+    } else if (!std::equal(settings.begin(), settings.end(), device_settings.begin(), device_settings.end(),
+                           [](const RegisterSetting &a, const RegisterSetting &b) {
+                             return a.address == b.address && a.value == b.value;
+                           })) {
+      ESP_LOGW(TAG, "Clients use different register settings, using those of the first");
+    }
+  }
+  for (const auto &setting : settings) {
+    if (is_hub_register(setting.address)) {
+      ESP_LOGW(TAG, "Register 0x%02X is set by the hub, ignoring the client's 0x%02X", setting.address, setting.value);
+      continue;
+    }
+    this->write_reg_(setting.address, setting.value);
+    this->client_settings_++;
+  }
 }
 
 void CC2500Component::flush_rx_() {
