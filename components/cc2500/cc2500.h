@@ -108,6 +108,7 @@ static const uint8_t VAL_FIFOTHR_DEFAULT = 0x07;
 static const uint8_t VAL_PKTLEN_DEFAULT = 0xFF;
 static const uint8_t VAL_PKTCTRL1_DEFAULT = 0x04;
 static const uint8_t VAL_PKTCTRL0_DEFAULT = 0x45;
+static const uint8_t PKTCTRL0_WHITE_DATA = 0x40;
 static const uint8_t VAL_ADDR_DEFAULT = 0x00;
 static const uint8_t VAL_FSCTRL1_DEFAULT = 0x0F;
 static const uint8_t VAL_FSCTRL0_DEFAULT = 0x00;
@@ -227,7 +228,6 @@ static const uint8_t VAL_TEST0_DEFAULT = 0x0B;
 enum class Modulation : uint8_t { TWO_FSK = 0b000, GFSK = 0b001, OOK = 0b011, MSK = 0b111 };
 
 struct Command {
-  uint8_t device_address = 0;
   uint8_t channel;
   //	Modulation modulation = Modulation::TWO_FSK;
   //	bool manchester_encoding = false;
@@ -332,8 +332,7 @@ class CC2500Component : public Component,
  */
 class CC2500Client {
  public:
-  CC2500Client(uint8_t device_address, uint8_t channel, uint8_t packet_length)
-      : device_address_(device_address), channel_(channel), packet_length_(packet_length) {}
+  CC2500Client(uint8_t channel, uint8_t packet_length) : channel_(channel), packet_length_(packet_length) {}
   virtual ~CC2500Client() = default;
 
   void set_parent(CC2500Component *parent);
@@ -351,7 +350,6 @@ class CC2500Client {
 
  protected:
   CC2500Component *parent_{nullptr};
-  uint8_t device_address_;
   uint8_t channel_;
   uint8_t packet_length_;
 };
@@ -359,14 +357,14 @@ class CC2500Client {
 /**
  * The CC2500Device is what components using the CC2500 will create.
  *
- * @tparam DEVICE_ADDRESS Device address, passed in Command::device_address but not used by the CC2500
- *                        component (address filtering is off); put addresses in the packet payload
+ * Address filtering is off; put addresses in the packet payload.
+ *
  * @tparam CHANNEL Channel to send on; the CC2500 receives on the channel of the first registered client
  * @tparam PACKET_LENGTH Largest payload this client receives, excluding the length byte; used for PKTLEN
  */
-template<uint8_t DEVICE_ADDRESS, uint8_t CHANNEL, uint8_t PACKET_LENGTH> class CC2500Device : public CC2500Client {
+template<uint8_t CHANNEL, uint8_t PACKET_LENGTH> class CC2500Device : public CC2500Client {
  public:
-  CC2500Device() : CC2500Client(DEVICE_ADDRESS, CHANNEL, PACKET_LENGTH) {}
+  CC2500Device() : CC2500Client(CHANNEL, PACKET_LENGTH) {}
 };
 
 }  // namespace cc2500

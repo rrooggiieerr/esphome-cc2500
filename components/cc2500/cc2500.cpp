@@ -286,7 +286,7 @@ static bool is_hub_register(uint8_t address) {
     case REG_IOCFG0:    // Temperature sensor
     case REG_PKTLEN:    // Longest packet of the clients
     case REG_PKTCTRL1:  // Status bytes appended, for CRC, RSSI and LQI
-    case REG_PKTCTRL0:  // Variable packet length and CRC
+    case REG_PKTCTRL0:  // Variable packet length and CRC; data whitening from the client
     case REG_CHANNR:    // The client's channel
     case REG_MCSM1:     // RX after RX and TX
     case REG_MCSM0:     // Calibration
@@ -315,6 +315,13 @@ void CC2500Component::write_client_settings_() {
     }
   }
   for (const auto &setting : settings) {
+    if (setting.address == REG_PKTCTRL0) {
+      // Data whitening is part of the protocol, packet length and CRC of the hub's packet handling
+      this->write_reg_(REG_PKTCTRL0,
+                       (VAL_PKTCTRL0_DEFAULT & ~PKTCTRL0_WHITE_DATA) | (setting.value & PKTCTRL0_WHITE_DATA));
+      this->client_settings_++;
+      continue;
+    }
     if (is_hub_register(setting.address)) {
       ESP_LOGW(TAG, "Register 0x%02X is set by the hub, ignoring the client's 0x%02X", setting.address, setting.value);
       continue;
@@ -562,7 +569,6 @@ void CC2500Client::set_parent(CC2500Component *parent) {
 
 void CC2500Client::send(const uint8_t *data, uint8_t length) {
   cc2500::Command command = cc2500::Command();
-  command.device_address = this->device_address_;
   command.channel = this->channel_;
   command.length = length;
   command.data = data;

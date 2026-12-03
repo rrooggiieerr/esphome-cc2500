@@ -63,7 +63,7 @@ C3 mini. Contact me if you’d like to purchase one!
 ### Using the CC2500 from another component
 
 Components that use the CC2500, like LivingColors, register as a client by extending
-`CC2500Device<ADDRESS, CHANNEL, PACKET_LENGTH>`:
+`CC2500Device<CHANNEL, PACKET_LENGTH>`:
 
 - The CC2500 receives on the channel of the first registered client, or channel 0 without clients.
   After sending on another channel it returns to that channel.
@@ -77,7 +77,7 @@ Components that use the CC2500, like LivingColors, register as a client by exten
   receiver settings, is set by overriding `get_register_settings()` with a list of registers and
   values. They're written over the reset defaults, those of the first client that has any. Registers
   the CC2500 component needs itself, like GDO2, packet length and packet handling, channel and state
-  machine, are kept.
+  machine, are kept. Of `PKTCTRL0` only data whitening is taken from the client.
 
 ### ESPHome example configuration
 
