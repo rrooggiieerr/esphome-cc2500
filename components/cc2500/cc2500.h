@@ -196,8 +196,14 @@ static const uint8_t RXBYTES_OVERFLOW = 0x80;
 static const uint8_t RXBYTES_NUM_MASK = 0x7F;
 // Largest payload that fits the 64 byte RX FIFO with the length byte and two status bytes
 static const uint8_t RX_MAX_PAYLOAD = 61;
-// RSSI offset in dB for the configured 250 kBaud data rate (datasheet 17.3, Table 25)
-static const uint8_t RSSI_OFFSET = 72;
+// Crystal frequency of common CC2500 modules
+static constexpr uint32_t XOSC_HZ = 26000000;
+// Data rate in baud from MDMCFG4.DRATE_E and MDMCFG3.DRATE_M (datasheet section 12)
+static constexpr uint32_t data_rate(uint8_t mdmcfg4, uint8_t mdmcfg3) {
+  return uint32_t(((256ULL + mdmcfg3) << (mdmcfg4 & 0x0F)) * XOSC_HZ >> 28);
+}
+// Typical RSSI offset in dB for a data rate, the closest of datasheet Table 25 (17.3)
+static constexpr uint8_t rssi_offset(uint32_t data_rate) { return data_rate < 4900 ? 71 : data_rate < 50000 ? 69 : 72; }
 // Packets read from the RX FIFO in one go before they're passed to the clients
 static const uint8_t RX_BUFFER_SIZE = 128;
 static const uint8_t TX_FIFO_SIZE = 64;
@@ -295,6 +301,9 @@ class CC2500Component : public Component,
   uint8_t max_packet_length_ = 0;
   // Receive on the channel of the first registered client, channel 0 without clients
   uint8_t rx_channel_{0};
+  // Read back from the modem configuration in setup(), so they follow the configured data rate
+  uint32_t data_rate_{0};
+  uint8_t rssi_offset_{0};
   bool rx_channel_set_{false};
   bool rx_channel_conflict_{false};
   uint8_t tx_channel_{0};

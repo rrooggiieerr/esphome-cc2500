@@ -1,6 +1,8 @@
 #include "esphome/core/log.h"
 #include "cc2500.h"
 
+#include <cinttypes>
+
 namespace esphome {
 namespace cc2500 {
 
@@ -105,6 +107,8 @@ void CC2500Component::setup() {
   // this->write_reg_(REG_MDMCFG1, VAL_MDMCFG1); // 0xA2
   this->write_reg_(REG_MDMCFG1, VAL_MDMCFG1_DEFAULT);
   this->write_reg_(REG_MDMCFG0, VAL_MDMCFG0_DEFAULT);
+  this->data_rate_ = data_rate(this->read_reg_(REG_MDMCFG4), this->read_reg_(REG_MDMCFG3));
+  this->rssi_offset_ = rssi_offset(this->data_rate_);
 
   // Modem Deviation Setting
   this->write_reg_(REG_DEVIATN, VAL_DEVIATN_DEFAULT);
@@ -200,6 +204,7 @@ void CC2500Component::dump_config() {
   }
   LOG_PIN("  GDO2 Pin: ", this->gdo2_pin_);
   ESP_LOGCONFIG(TAG, "  Receive channel: %u, max packet length: %u", this->rx_channel_, this->max_packet_length_);
+  ESP_LOGCONFIG(TAG, "  Data rate: %" PRIu32 " baud, RSSI offset: %u dB", this->data_rate_, this->rssi_offset_);
   if (this->output_power_.has_value())
     ESP_LOGCONFIG(TAG, "  Output power: %d", this->output_power_.value());
   ESP_LOGCONFIG(TAG, "  Temperature sensor: %s", this->temperature_sensor_enabled_ ? "enabled" : "disabled");
@@ -351,9 +356,9 @@ void CC2500Component::handle_packet_(uint8_t *packet, uint8_t length) {
   // See 17.3 of the datasheet
   float rssi = uint8_t(packet[length - 2]);
   if (rssi >= 128)
-    rssi = ((rssi - 256) / 2) - RSSI_OFFSET;
+    rssi = ((rssi - 256) / 2) - this->rssi_offset_;
   else
-    rssi = (rssi / 2) - RSSI_OFFSET;
+    rssi = (rssi / 2) - this->rssi_offset_;
 
   // See 17.6 of the datasheet
   uint8_t lqi = packet[length - 1] & 0b01111111;
