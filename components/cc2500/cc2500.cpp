@@ -187,6 +187,7 @@ void CC2500Component::setup() {
   this->tx_channel_ = this->rx_channel_;
   this->send_strobe_(CC2500_SFRX);
   this->send_strobe_(CC2500_SRX);
+  this->last_calibration_ = millis();
 }
 
 void IRAM_ATTR CC2500Component::receive_interrupt_(CC2500Component *cc2500) {
@@ -286,6 +287,27 @@ void CC2500Component::loop() {
     // MCSM1 keeps the radio in RX
     this->receive_();
   }
+
+  // MCSM1 goes from RX to TX and back without IDLE, so only sending calibrates (IDLE -> TX). While only
+  // receiving, calibrate periodically, as the synthesizer drifts with the temperature.
+  if (millis() - this->last_calibration_ > CALIBRATION_INTERVAL_MS)
+    this->calibrate_();
+}
+
+void CC2500Component::calibrate_() {
+  // Not during a transmission or a packet; tried again in the next loop
+  if (this->transmitting_ || this->interrupt_received_ || this->rx_length_ != 0)
+    return;
+  // GDO2 is high from sync word to end of packet
+  if (this->gdo2_pin_ != nullptr && this->gdo2_pin_->digital_read())
+    return;
+  if (this->read_status_(REG_RXBYTES) != 0)
+    return;
+  ESP_LOGV(TAG, "Calibrating frequency synthesizer");
+  // MCSM0 calibrates on IDLE -> RX
+  this->send_strobe_(CC2500_SIDLE);
+  this->send_strobe_(CC2500_SRX);
+  this->last_calibration_ = millis();
 }
 
 void CC2500Component::flush_rx_() {
@@ -495,7 +517,9 @@ void CC2500Component::send(Command command) {
   this->write_reg_(REG_FIFO | WRITE_BURST, command.data, command.length);
   //	this->send_strobe_(CC2500_SFRX);
   this->transmitting_ = true;
+  // MCSM0 calibrates on IDLE -> TX
   this->send_strobe_(CC2500_STX);
+  this->last_calibration_ = millis();
 }
 
 void CC2500Client::set_parent(CC2500Component *parent) {

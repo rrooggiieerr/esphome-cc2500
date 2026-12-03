@@ -209,6 +209,8 @@ static const uint8_t RX_BUFFER_SIZE = 128;
 static const uint8_t TX_FIFO_SIZE = 64;
 // Upper bound for a transmission to finish before the next one starts
 static const uint32_t TX_TIMEOUT_US = 50000;
+// Calibrate the frequency synthesizer when no transmission did so for this long (datasheet 19.2)
+static const uint32_t CALIBRATION_INTERVAL_MS = 5 * 60 * 1000;
 // Attempts to read the chip ID in setup
 static const uint8_t CHIP_ID_ATTEMPTS = 3;
 
@@ -274,6 +276,7 @@ class CC2500Component : public Component,
 
  protected:
   void receive_();
+  void calibrate_();
   void handle_packet_(uint8_t *packet, uint8_t length);
   void flush_rx_();
   void reset_();
@@ -314,6 +317,8 @@ class CC2500Component : public Component,
   bool transmitting_{false};
   // Length byte of a packet whose payload is still arriving, 0 when none
   uint8_t rx_length_{0};
+  // Last frequency synthesizer calibration, done on IDLE -> RX or TX
+  uint32_t last_calibration_{0};
 };
 
 /**
